@@ -6,6 +6,8 @@ import { AUDIO_MODES, ENCODERS, QUALITY_MAX, QUALITY_MIN, SIZE_PRESETS, estimate
 import type { AudioMode, DriveInfo, EncoderId, JobState, MkvInfo, Settings, SizePresetId, TitleInfo } from "../shared/types";
 import { MovieDetailsPanel, moviePayload, type PickedMovie } from "./MovieDetails";
 import { GamesView } from "./GamesView";
+import { LibraryView } from "./LibraryView";
+import { PlayerView } from "./PlayerView";
 
 const idleJob: JobState = { stage: "idle", percent: 0, stagePercent: 0, stageLabel: "", outputs: [], warnings: [] };
 const api = () => window.spindle;
@@ -48,8 +50,12 @@ function mkvEstimate(m: MkvInfo, s: Settings): EstimateInput {
 export function App() {
   const [version, setVersion] = useState("");
   const [demo, setDemo] = useState(false);
-  const [tab, setTab] = useState<"disc" | "shrink">("disc");
-  const [section, setSection] = useState<"movies" | "games">("movies");
+  const [tab, setTab] = useState<"disc" | "shrink" | "library">("disc");
+  const [section, setSection] = useState<"movies" | "games" | "player">("movies");
+  const [playRequest, setPlayRequest] = useState<{ path: string; n: number } | null>(null);
+  const [aiRequest, setAiRequest] = useState<{ path: string; n: number } | null>(null);
+  const playFile = (p: string) => { setSection("player"); setPlayRequest({ path: p, n: Date.now() }); };
+  const upscaleFile = (p: string) => { setSection("player"); setAiRequest({ path: p, n: Date.now() }); };
   const [gameTab, setGameTab] = useState<"library" | "rip" | "import">("library");
   const [picked, setPicked] = useState<PickedMovie | null>(null);
   const [secrets, setSecrets] = useState<SecretStatus | null>(null);
@@ -205,6 +211,8 @@ export function App() {
         setGameTab(t);
       },
       openOptions: () => setShowOptions(true),
+      playFile,
+      upscaleFile,
     };
   });
 
@@ -256,11 +264,13 @@ export function App() {
         <nav className="tabs sections" aria-label="Section">
           <button className={`tabbtn ${section === "movies" ? "on" : ""}`} onClick={() => setSection("movies")} disabled={busy && job.kind === "game"}>Movies</button>
           <button className={`tabbtn ${section === "games" ? "on" : ""}`} onClick={() => setSection("games")} disabled={busy && job.kind !== "game"}>Games</button>
+          <button className={`tabbtn ${section === "player" ? "on" : ""}`} onClick={() => setSection("player")}>Player</button>
         </nav>
         {section === "movies" && (
           <nav className="tabs" aria-label="Mode">
             <button className={`tabbtn ${tab === "disc" ? "on" : ""}`} onClick={() => setTab("disc")} disabled={busy && job.kind === "shrink"}>From a disc</button>
             <button className={`tabbtn ${tab === "shrink" ? "on" : ""}`} onClick={() => setTab("shrink")} disabled={busy && job.kind === "rip"}>Make smaller</button>
+            <button className={`tabbtn ${tab === "library" ? "on" : ""}`} onClick={() => setTab("library")}>Library</button>
           </nav>
         )}
         <button className="opts" onClick={() => setShowOptions(true)}>Options</button>
@@ -425,10 +435,10 @@ export function App() {
                 <button className="stop" onClick={() => api().cancelJob()}>Cancel</button>
               )}
             </section>
-            <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn={settings.shrinkAfterRip} />
+            <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn={settings.shrinkAfterRip} onPlay={playFile} />
           </div>
         </main>
-      ) : (
+      ) : tab === "shrink" ? (
         <main>
           <section className="card files">
             <div className="card-head">
@@ -459,7 +469,10 @@ export function App() {
                       {e.mayNotShrink ? "may not get smaller" : `about ${formatBytes(e.bytes)}`}
                     </div>
                     {m.error && <div className="error-text">{m.error}</div>}
-                    <button className="link" disabled={busy} onClick={() => setMkvs((cur) => cur.filter((x) => x.path !== m.path))}>Remove</button>
+                    <span className="item-actions">
+                      <button className="link" disabled={Boolean(m.error)} onClick={() => playFile(m.path)}>Play</button>
+                      <button className="link" disabled={busy} onClick={() => setMkvs((cur) => cur.filter((x) => x.path !== m.path))}>Remove</button>
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -522,10 +535,17 @@ export function App() {
                 <button className="stop" onClick={() => api().cancelJob()}>Cancel</button>
               )}
             </section>
-            <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn />
+            <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn onPlay={playFile} />
           </div>
         </main>
+      ) : (
+        <main className="single">
+          <LibraryView folder={settings.outputDir} onPlay={playFile} onUpscale={upscaleFile} />
+        </main>
       ))}
+      <div className={section === "player" ? "player-wrap" : "player-wrap hidden"}>
+        <PlayerView active={section === "player"} request={playRequest} aiRequest={aiRequest} demo={demo} />
+      </div>
       {section === "games" && settings && (
         <GamesView
           initialTab={gameTab}
@@ -547,7 +567,7 @@ export function App() {
           onTools={async () => setReport(await api().detectTools())}
         />
       )}
-      <footer className="muted small">Spindle {version} · bundled HandBrakeCLI and chdman (see licences) · includes no decryption code · MakeMKV is a separate program by its author</footer>
+      <footer className="muted small">Spindle {version} · bundled HandBrakeCLI, chdman, VLC engine (no libdvdcss), FFmpeg and Real-ESRGAN (see licences) · includes no decryption code · MakeMKV is a separate program by its author</footer>
     </div>
   );
 }
@@ -614,8 +634,8 @@ function ShrinkControls({ settings, nvenc, handbrake, disabled, advanced, onAdva
   );
 }
 
-function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, shrinkOn }: {
-  job: JobState; settings: Settings; showLog: boolean; setShowLog: (v: boolean) => void; logLines: string[]; logRef: React.RefObject<HTMLDivElement | null>; shrinkOn: boolean;
+function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, shrinkOn, onPlay }: {
+  job: JobState; settings: Settings; showLog: boolean; setShowLog: (v: boolean) => void; logLines: string[]; logRef: React.RefObject<HTMLDivElement | null>; shrinkOn: boolean; onPlay: (p: string) => void;
 }) {
   if (job.stage === "idle" && !logLines.length) return null;
   const shrinkStep = job.kind === "shrink" || shrinkOn;
@@ -646,6 +666,7 @@ function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, sh
             <li key={q.path} className={q.status}>
               <span>{q.status === "done" ? "✓" : q.status === "failed" ? "✕" : q.status === "encoding" ? "●" : q.status === "cancelled" ? "–" : "○"} {q.name}</span>
               <span className="muted small">
+                {q.status === "done" && q.outputPath ? <button className="link" onClick={() => onPlay(q.outputPath!)}>Play</button> : null}{" "}
                 {q.status === "done" && q.outputBytes !== undefined
                   ? `${formatBytes(q.sourceBytes)} → ${formatBytes(q.outputBytes)}${q.savedPercent ? ` · ${q.savedPercent}% smaller` : ""}`
                   : q.error || q.status}
@@ -662,6 +683,7 @@ function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, sh
           {job.outputs.map((o) => (
             <div key={o} className="row">
               <code>{o}</code>
+              {/\.(mkv|mp4|m4v)$/i.test(o) && <button className="primary" onClick={() => onPlay(o)}>Play</button>}
               <button onClick={() => api().reveal(o)}>Show in folder</button>
             </div>
           ))}

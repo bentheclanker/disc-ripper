@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, safeStorage, shell } from "electron";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -21,6 +21,8 @@ import { EMULATORS, emulatorsFor, platformById, type GamePlatform } from "../sha
 import { parseDat } from "../shared/dat";
 import { parseWindowsOptical } from "../shared/optical";
 import { withRuntimeMatch } from "../shared/movieMeta";
+import { registerPlayer } from "./playerIpc";
+import { handleMediaRequest, MEDIA_SCHEME } from "./player/mediaProtocol";
 
 const argv = process.argv;
 const argVal = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
@@ -32,6 +34,12 @@ const DEMO = Boolean(DEMO_SCENARIO);
 const AUTO = argVal("automation");
 
 const log = (m: string) => console.log(`[spindle] ${m}`);
+
+// RTX VSR mode streams local files into a <video> element through this scheme.
+protocol.registerSchemesAsPrivileged([{ scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true } }]);
+// Lets the <video> path switch audio tracks (HTMLMediaElement.audioTracks).
+app.commandLine.appendSwitch("enable-blink-features", "AudioVideoTracks");
+let player: ReturnType<typeof registerPlayer> | null = null;
 let win: BrowserWindow | null = null;
 let store: SettingsStore;
 let tools: ToolStatus | null = null;
@@ -564,6 +572,23 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
+  protocol.handle(MEDIA_SCHEME, handleMediaRequest);
+  player = registerPlayer({
+    win: () => win,
+    settings: () => store.get(),
+    demo: DEMO_SCENARIO,
+    demoMedia: argVal("demo-media"),
+    log,
+    isAllowed: (p) => canReveal(p),
+    allow: (p) => allowReveal(p),
+    loc: { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot: path.resolve(__dirname, "..") },
+    playerArgs: [
+      ...(argVal("player-audio") === "dummy" ? ["--aout=dummy"] : []),
+      // Frames are copied to the CPU for WebGL anyway; on Linux VA-API surfaces can't be.
+      ...(process.platform === "linux" ? ["--avcodec-hw=none"] : []),
+    ],
+  });
+
   createWindow();
   win?.webContents.on("did-finish-load", () => {
     if (DEMO_SCENARIO === "shrink-done") setJobState(demoShrinkJob("done"));
@@ -582,6 +607,7 @@ app.whenReady().then(async () => {
 
 app.on("window-all-closed", () => {
   job?.cancel();
+  player?.shutdown();
   app.quit();
 });
 
@@ -596,7 +622,10 @@ async function runAutomation(file: string) {
   });
   for (const step of steps) {
     if (step.wait) await new Promise((r) => setTimeout(r, Number(step.wait)));
-    if (typeof step.js === "string") await win!.webContents.executeJavaScript(step.js, true);
+    if (typeof step.js === "string") {
+      const out = await win!.webContents.executeJavaScript(step.js, true);
+      if (typeof out === "string" && out) log(`js: ${out}`);
+    }
     if (typeof step.shot === "string") {
       const img = await win!.webContents.capturePage();
       fs.writeFileSync(String(step.shot), img.toPNG());

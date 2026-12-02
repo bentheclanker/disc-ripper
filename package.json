@@ -1,7 +1,7 @@
 {
   "name": "spindle",
   "productName": "Spindle",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Spindle: a Windows app for movie DVDs and game discs you own. Bundles official HandBrakeCLI and chdman. Drives user-installed MakeMKV for movie rips. Optional TMDb / IGDB metadata. No decryption or circumvention code, keys, emulators, or BIOS files.",
   "author": {
     "name": "bentheclanker",
@@ -22,7 +22,9 @@
     "screenshots": "node scripts/screenshots.mjs",
     "smoke": "node scripts/smoke.mjs",
     "dist:win": "npm run bundle:tools && npm run build && electron-builder --win nsis portable --x64 --publish never && node scripts/copy-installer.mjs",
-    "bundle:tools": "node scripts/bundle-tools.mjs"
+    "bundle:tools": "node scripts/bundle-tools.mjs",
+    "smoke:player": "node scripts/player-smoke.mjs",
+    "check:win-vlc": "node scripts/check-win-vlc.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",
@@ -37,5 +39,9 @@
     "typescript": "^5.9.3",
     "vite": "^7.2.4",
     "vitest": "^4.0.8"
+  },
+  "dependencies": {
+    "@koromix/koffi-win32-x64": "^3.4.0",
+    "koffi": "^3.4.0"
   }
 }

@@ -57,6 +57,36 @@ const api: SpindleApi = {
     ipcRenderer.on("game:state", fn);
     return () => ipcRenderer.removeListener("game:state", fn);
   },
+  playerSetup: () => ipcRenderer.invoke("player:setup"),
+  playerConnect: () => ipcRenderer.invoke("player:connect"),
+  playerOpenFile: () => ipcRenderer.invoke("player:openFile"),
+  playerPlay: (p, startMs) => ipcRenderer.invoke("player:play", p, startMs),
+  playerDiscs: () => ipcRenderer.invoke("player:discs"),
+  playerPlayDisc: (p, useUserVlc) => ipcRenderer.invoke("player:playDisc", p, useUserVlc),
+  playerPickDiscFolder: () => ipcRenderer.invoke("player:pickDiscFolder"),
+  playerStop: () => ipcRenderer.invoke("player:stop"),
+  playerVsrSource: (p) => ipcRenderer.invoke("player:vsrSource", p),
+  onPlayerExit: (cb) => {
+    const fn = (_e: unknown, why: string) => cb(why);
+    ipcRenderer.on("player:exit", fn);
+    return () => ipcRenderer.removeListener("player:exit", fn);
+  },
+  listLibrary: () => ipcRenderer.invoke("library:list"),
+  aiTools: () => ipcRenderer.invoke("ai:tools"),
+  aiProbe: (p) => ipcRenderer.invoke("ai:probe", p),
+  aiStart: (p, o) => ipcRenderer.invoke("ai:start", p, o),
+  aiCancel: () => ipcRenderer.invoke("ai:cancel"),
+  onAiState: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("ai:state", fn);
+    return () => ipcRenderer.removeListener("ai:state", fn);
+  },
 };
+
+// The player's frame/control MessagePort can't cross contextBridge, so hand it
+// to the page with window.postMessage (Electron's documented pattern).
+ipcRenderer.on("player:port", (e, info: { origin?: string }) => {
+  window.postMessage({ type: "spindle-player-port", origin: info?.origin }, "*", e.ports);
+});
 
 contextBridge.exposeInMainWorld("spindle", api);

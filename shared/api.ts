@@ -3,6 +3,8 @@ import type { EmulatorId, GameEntry, GamePlatform } from "./games";
 import type { GameHit } from "./gameMeta";
 import type { MovieDetails, MovieHit } from "./movieMeta";
 import type { DiscInfo, DriveInfo, JobState, MainTitlePick, MkvInfo, Settings, ToolStatus } from "./types";
+import type { AiOptions, SourceInfo } from "./aiUpscale";
+import type { RtxAssessment } from "./player/rtx";
 export interface GameJobState {
   stage: string;
   percent: number;
@@ -91,6 +93,62 @@ export interface EmulatorStatus {
 export type BrowseKind = "makemkv" | "handbrake" | "chdman" | "dolphinTool" | EmulatorId;
 export type DownloadKind = "makemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | EmulatorId;
 
+export interface UserVlcInfo { found: boolean; dir?: string; hasDvdcss: boolean; is64bit?: boolean; note: string }
+
+export interface PlayerSetup {
+  available: boolean;
+  origin?: "bundled" | "user" | "system";
+  version?: string;
+  error?: string;
+  userVlc: UserVlcInfo;
+  rtx: RtxAssessment;
+  demo?: boolean;
+}
+
+export interface PlayResult {
+  ok: boolean;
+  error?: string;
+  note?: string;
+  title?: string;
+  path?: string;
+  mode?: "file" | "vobs" | "dvd";
+  /** A protected disc that needs the user's own VLC (with libdvdcss). */
+  needsUserVlc?: boolean;
+}
+
+export interface PlayDisc { letter?: string; path: string; name: string; hasVideo: boolean }
+
+export interface VsrSource { ok: boolean; url?: string; reason?: string; note?: string }
+
+export interface LibraryMovie {
+  path: string;
+  file: string;
+  title: string;
+  year?: number;
+  sizeBytes: number;
+  modified: number;
+  poster?: string;
+  upscaled?: boolean;
+}
+
+export interface AiToolsStatus { ok: boolean; ffmpeg?: string; realesrgan?: string; error?: string }
+
+export interface AiJobView {
+  stage: "idle" | "probing" | "upscaling" | "muxing" | "done" | "failed" | "cancelled";
+  percent: number;
+  source?: string;
+  output?: string;
+  framesDone: number;
+  framesTotal: number;
+  chunk?: number;
+  chunks?: number;
+  etaSec?: number;
+  fps?: number;
+  error?: string;
+  startedAt?: number;
+  log: string[];
+}
+
 export interface SpindleApi {
   info(): Promise<AppInfo>;
   detectTools(): Promise<ToolReport>;
@@ -129,5 +187,21 @@ export interface SpindleApi {
   listEmulators(): Promise<EmulatorStatus[]>;
   launchGame(id: string, emulatorId?: EmulatorId): Promise<{ ok: boolean; error?: string }>;
   onGameJobState(cb: (s: GameJobState) => void): () => void;
+  playerSetup(): Promise<PlayerSetup>;
+  playerConnect(): Promise<{ ok: boolean; error?: string; origin?: string; version?: string }>;
+  playerOpenFile(): Promise<PlayResult | null>;
+  playerPlay(path: string, startMs?: number): Promise<PlayResult>;
+  playerDiscs(): Promise<{ discs: PlayDisc[]; error?: string }>;
+  playerPlayDisc(path: string, useUserVlc?: boolean): Promise<PlayResult>;
+  playerPickDiscFolder(): Promise<string | null>;
+  playerStop(): Promise<void>;
+  playerVsrSource(path: string): Promise<VsrSource>;
+  onPlayerExit(cb: (why: string) => void): () => void;
+  listLibrary(): Promise<LibraryMovie[]>;
+  aiTools(): Promise<AiToolsStatus>;
+  aiProbe(path: string): Promise<{ ok: boolean; source?: SourceInfo; error?: string }>;
+  aiStart(path: string, options: AiOptions): Promise<{ ok: boolean; error?: string }>;
+  aiCancel(): Promise<void>;
+  onAiState(cb: (s: AiJobView) => void): () => void;
 }
 

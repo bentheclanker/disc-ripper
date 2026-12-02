@@ -8,3 +8,9 @@ release/
 *.blockmap
 .vscode/
 Thumbs.db
+vendor/vlc/
+vendor/ffmpeg/
+vendor/realesrgan/
+vendor/realesrgan-linux/
+vendor/vmem/*.dll
+vendor/vmem/*.so

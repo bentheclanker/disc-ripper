@@ -9,8 +9,8 @@ declare global {
       setName: (name: string) => void;
       setPreset: (id: string) => void;
       setSizePreset: (id: string) => void;
-      setTab: (tab: "disc" | "shrink") => void;
-      setSection: (section: "movies" | "games") => void;
+      setTab: (tab: "disc" | "shrink" | "library") => void;
+      setSection: (section: "movies" | "games" | "player") => void;
       setGameTab: (tab: "library" | "rip" | "import") => void;
       setShrinkAfterRip: (on: boolean) => void;
       showLog: (on: boolean) => void;
@@ -18,6 +18,8 @@ declare global {
       addMkvs: () => void;
       showAdvanced: (on: boolean) => void;
       openOptions: () => void;
+      playFile: (path: string) => void;
+      upscaleFile: (path: string) => void;
     };
   }
 }

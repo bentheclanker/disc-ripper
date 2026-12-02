@@ -1,5 +1,7 @@
 # Auto-update is off: publish is null, no latest.yml is produced.
 # HandBrakeCLI and chdman are bundled (GPL, with source offer). MakeMKV is not.
+# v0.4: official VLC 3.0.24 libvlc + plugins (LGPL/GPL, libdvdcss REMOVED), BtbN FFmpeg GPL shared build,
+# Real-ESRGAN ncnn-vulkan (BSD/MIT) and Spindle's own spindle_vmem.dll frame shim. Notices are in resources/licenses.
 # No decryption, keys, emulators, BIOS, or Redump DAT files are bundled.
 appId: com.bentheclanker.spindle
 productName: Spindle
@@ -12,7 +14,30 @@ files:
   - dist/assets/**
   - dist-electron/**
   - package.json
+  - "!node_modules/@koromix/koffi-linux-*/**"
+  - "!node_modules/koffi/doc/**"
+  - "!node_modules/koffi/vendor/**"
+  - "!node_modules/koffi/lib/**"
+asarUnpack:
+  - "node_modules/@koromix/koffi-win32-x64/**"
+npmRebuild: false
 extraResources:
+  - from: vendor/vlc
+    to: vlc
+    filter:
+      - "**/*"
+  - from: vendor/ffmpeg
+    to: ffmpeg
+    filter:
+      - "**/*"
+  - from: vendor/realesrgan
+    to: realesrgan
+    filter:
+      - "**/*"
+  - from: vendor/vmem
+    to: vmem
+    filter:
+      - "spindle_vmem.dll"
   - from: vendor/handbrake
     to: handbrake
     filter:
