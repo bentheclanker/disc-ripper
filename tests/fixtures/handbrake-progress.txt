@@ -1,0 +1,1 @@
+Encoding: task 1 of 1, 0.00 %Encoding: task 1 of 1, 1.52 % (212.30 fps, avg 205.11 fps, ETA 00h08m31s)Encoding: task 1 of 1, 14.87 % (230.12 fps, avg 224.90 fps, ETA 00h05m02s)

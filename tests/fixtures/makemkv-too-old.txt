@@ -1,0 +1,1 @@
+MSG:5021,0,0,"This application version is too old.  Please download the latest version at www.makemkv.com or enter a registration key to continue using the program.","x"

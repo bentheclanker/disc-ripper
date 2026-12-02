@@ -1,0 +1,25 @@
+#!/bin/sh
+# Fake HandBrakeCLI. Encode: writes the -o file. Scan: prints a log.
+mode="${FAKE_HB_MODE:-ok}"
+here="$(dirname "$0")/../fixtures"
+[ "$1" = "--help" ] && { cat "$here/handbrake-help-nvenc.txt"; exit 0; }
+[ "$1" = "--version" ] && { cat "$here/handbrake-version.txt"; exit 0; }
+out=""; prev=""; scan=0
+for a in "$@"; do
+  [ "$prev" = "-o" ] && out="$a"
+  [ "$a" = "--scan" ] && scan=1
+  prev="$a"
+done
+if [ "$scan" = "1" ]; then
+  cat "$(dirname "$0")/../fixtures/handbrake-scan.txt" >&2
+  exit 0
+fi
+if [ "$mode" = "fail" ]; then
+  printf 'Encoding: task 1 of 1, 5.00 %%\rEncode failed (error 2).\n' >&2
+  exit 3
+fi
+printf 'Encoding: task 1 of 1, 40.00 %% (200.00 fps, avg 200.00 fps, ETA 00h01m00s)\r'
+printf 'Encoding: task 1 of 1, 100.00 %% (200.00 fps, avg 200.00 fps, ETA 00h00m00s)\n'
+head -c 2000000 /dev/zero > "$out"
+echo 'Encode done!'
+exit 0

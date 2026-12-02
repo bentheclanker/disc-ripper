@@ -1,0 +1,29 @@
+# Auto-update is off: publish is null, no latest.yml is produced.
+# MakeMKV and HandBrakeCLI are NOT bundled; the user installs them.
+appId: com.bentheclanker.spindle
+productName: Spindle
+copyright: Copyright © 2026 bentheclanker
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/index.html
+  - dist/assets/**
+  - dist-electron/**
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: Spindle-Setup-${version}-x64.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Spindle
+  artifactName: Spindle-Setup-${version}-x64.${ext}
+publish: null

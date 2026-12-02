@@ -1,0 +1,4 @@
+Encoding: task 1 of 1, 100.00 % (200.00 fps, avg 210.00 fps, ETA 00h00m00s)
+
+Encode done!
+HandBrake has exited.

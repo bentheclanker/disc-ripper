@@ -1,0 +1,5 @@
+   -e, --encoder <string>  Select video encoder:
+                           svt_av1
+                           x264
+                           x265
+                           mpeg4

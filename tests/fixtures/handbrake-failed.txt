@@ -1,0 +1,4 @@
+Encoding: task 1 of 1, 12.00 %
+[22:31:00] hb_work: nvenc: no device found
+Encode failed (error 2).
+HandBrake has exited.

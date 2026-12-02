@@ -1,0 +1,16 @@
+[22:20:11] scan: DVD has 1 title(s)
++ title 1:
+  + stream: C:\\Users\\Ben\\Videos\\Movie.mkv
+  + duration: 01:52:36
+  + size: 720x480, pixel aspect: 32/27, display aspect: 1.78, 29.970 fps
+  + chapters:
+    + 1: duration 00:04:40
+    + 2: duration 00:05:12
+    + 3: duration 00:04:58
+  + audio tracks:
+    + 1, English (AC3) (5.1 ch) (iso639-2: eng), 48000Hz, 448000bps
+    + 2, French (AC3) (5.1 ch) (iso639-2: fra), 48000Hz, 448000bps
+    + 3, Spanish (AC3) (2.0 ch) (iso639-2: spa), 48000Hz, 192000bps
+  + subtitle tracks:
+    + 1, English (iso639-2: eng) (Bitmap)(VOBSUB)
+    + 2, French (iso639-2: fra) (Bitmap)(VOBSUB)

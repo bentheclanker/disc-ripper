@@ -1,0 +1,32 @@
+#!/bin/sh
+# Fake makemkvcon for pipeline tests. Behaviour is chosen with FAKE_MKV_MODE.
+mode="${FAKE_MKV_MODE:-ok}"
+out=""
+for a in "$@"; do out="$a"; done   # last arg is the output folder
+here="$(dirname "$0")/../fixtures"
+case " $* " in
+  *" info "*)
+    case " $* " in
+      *"disc:9999"*) cat "$here/makemkv-drives.txt" ;;
+      *) cat "$here/makemkv-info-simple.txt" ;;
+    esac
+    exit 0 ;;
+esac
+echo 'MSG:1005,0,1,"MakeMKV v1.17.8 started","%1 started","MakeMKV v1.17.8"'
+echo 'PRGT:5018,0,"Saving to MKV file"'
+case "$mode" in
+  ok)
+    echo 'PRGV:16384,16384,65536'
+    echo 'PRGV:65536,65536,65536'
+    head -c 3000000 /dev/zero > "$out/title_t00.mkv"
+    echo 'MSG:5036,260,0,"Copy complete. 1 titles saved.","x"'
+    exit 0 ;;
+  slow)
+    echo 'PRGV:1000,1000,65536'
+    sleep 30
+    exit 0 ;;
+  fail)
+    echo 'MSG:2003,16,0,"Scsi error - MEDIUM ERROR:UNRECOVERED READ ERROR","x"'
+    echo 'MSG:5037,260,0,"Copy complete. 0 titles saved, 1 failed.","x"'
+    exit 1 ;;
+esac

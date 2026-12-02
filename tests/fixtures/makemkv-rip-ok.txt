@@ -1,0 +1,10 @@
+MSG:1005,0,1,"MakeMKV v1.17.8 win(x64-release) started","%1 started","MakeMKV v1.17.8 win(x64-release)"
+PRGT:5018,0,"Saving to MKV file"
+PRGC:5017,0,"Analyzing seamless segments"
+PRGV:0,0,65536
+PRGC:5017,1,"Saving to MKV file"
+PRGV:8192,8192,65536
+PRGV:32768,32768,65536
+PRGV:65536,65536,65536
+MSG:5005,0,1,"1 titles saved.","%1 titles saved.","1"
+MSG:5036,260,0,"Copy complete. 1 titles saved.","Copy complete. 1 titles saved."

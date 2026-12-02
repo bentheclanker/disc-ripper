@@ -1,0 +1,2 @@
+[22:14:03] hb_init: starting libhb thread
+HandBrake 1.9.2 (2025011200)

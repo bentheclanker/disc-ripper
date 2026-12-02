@@ -1,0 +1,7 @@
+MSG:1005,0,1,"MakeMKV v1.17.8 win(x64-release) started","%1 started","MakeMKV v1.17.8 win(x64-release)"
+MSG:1011,0,1,"Using direct disc access mode","Using direct disc access mode"
+DRV:0,2,999,1,"HL-DT-ST DVDRAM GH24NSC0 LY00","THE_LAST_LIGHTHOUSE","E:"
+DRV:1,0,999,0,"ASUS BW-16D1HT 3.10","","F:"
+DRV:2,256,0,0,"","",""
+DRV:3,256,0,0,"","",""
+MSG:5010,0,0,"Failed to open disc","Failed to open disc"

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-electron/
+dist-win/
+release/
+*.log
+*.exe
+*.blockmap
+.vscode/
+Thumbs.db

@@ -1,0 +1,5 @@
+PRGT:5018,0,"Saving to MKV file"
+PRGV:12000,12000,65536
+MSG:2003,16,2,"Error 'Scsi error - MEDIUM ERROR:UNRECOVERED READ ERROR' occurred while reading '/BDMV/STREAM/00001.m2ts' at offset '1500000'","Error '%1' occurred while reading '%2' at offset '%3'"
+MSG:5003,0,1,"Failed to save title 0 to file x.mkv","Failed to save title %1 to file %2"
+MSG:5037,260,0,"Copy complete. 0 titles saved, 1 failed.","Copy complete. %1 titles saved, %2 failed."
