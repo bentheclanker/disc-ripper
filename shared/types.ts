@@ -90,12 +90,18 @@ export interface EncodeOptions {
   audioBitrates?: number[];
   /** Apply comb detect / decomb (typical for a DVD rip). */
   deinterlace?: boolean;
+  /** Encoder speed preset (from hardware auto-tuning or the user). Undefined = derived from quality. */
+  speed?: "slow" | "medium" | "fast";
 }
 
 export type ToolSource = "bundled" | "system" | "custom";
 
+export type RipEngine = "makemkv" | "freemkv";
+
 export interface ToolStatus {
   makemkv: { found: boolean; path?: string; version?: string; problem?: string };
+  /** freemkv is never bundled or downloaded; this is the user's own install, if any. */
+  freemkv?: { found: boolean; path?: string; version?: string; problem?: string; untested?: boolean };
   handbrake: { found: boolean; path?: string; version?: string; nvencEncoders: string[]; problem?: string; source?: ToolSource };
   chdman: { found: boolean; path?: string; version?: string; source?: ToolSource };
   dolphinTool: { found: boolean; path?: string };
@@ -136,6 +142,30 @@ export interface Settings {
   compressToChd: boolean;
   /** User-chosen paths for emulators and DolphinTool, keyed by id. */
   emulatorPaths: Record<string, string>;
+  /** Upscaling choice per emulator for launches (auto from the GPU, custom or off). */
+  emuUpscale: Record<string, import("./emuUpscale").EmuUpscaleOverride>;
+  /** Which installed program reads the disc. Both are user-installed; neither is bundled. */
+  ripEngine: RipEngine;
+  freemkvPath?: string;
+  /** Pick encoder, preset, parallel jobs and Real-ESRGAN tile size from the hardware. */
+  hwAuto: boolean;
+  encoderSpeed: "auto" | "slow" | "medium" | "fast";
+  parallelJobs: number;
+  /** Real-ESRGAN tile size, 0 = automatic. */
+  esrganTile: number;
+  watchEnabled: boolean;
+  watchFolders: import("./watch").WatchFolder[];
+  /** Seconds a file must stay unchanged before it counts as finished. */
+  watchStableSec: number;
+  /** Closing the window keeps Spindle in the tray. */
+  closeToTray: boolean;
+  /** Start with Windows, minimised to the tray. */
+  startWithWindows: boolean;
+  /** When a disc goes in while Spindle is in the background, ask what to do. */
+  discPrompt: boolean;
+  notifications: boolean;
+  batchPattern: string;
+  batchUnsure: "rip-best" | "skip";
 }
 
 export type JobKind = "rip" | "shrink" | "game";
@@ -162,6 +192,9 @@ export interface JobState {
   percent: number;
   stagePercent: number;
   stageLabel: string;
+  /** The engine reports bytes but no total, so the bar can't show a percentage. */
+  indeterminate?: boolean;
+  engine?: RipEngine;
   fps?: number;
   eta?: string;
   outputs: string[];

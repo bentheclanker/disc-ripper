@@ -1,0 +1,58 @@
+{
+  "audio": [
+    {
+      "channels": "mono",
+      "codec": "ac3",
+      "commentary": false,
+      "default": true,
+      "descriptive": false,
+      "language": "und",
+      "name": "Dolby Digital 1.0",
+      "pid": 48512,
+      "purpose": "normal",
+      "sample_rate": 48000,
+      "sample_rates": [
+        48000
+      ],
+      "secondary": false
+    }
+  ],
+  "chapter_marks": [
+    {
+      "n": 1,
+      "name": "1",
+      "start_secs": 0.0
+    }
+  ],
+  "chapters": 1,
+  "clips": [],
+  "duration_secs": 5.005,
+  "format": "DvdPs",
+  "index": 0,
+  "is_main": false,
+  "playlist": "VTS_02_2.VOB",
+  "playlist_id": 2,
+  "size_bytes": 628736,
+  "subtitles": [],
+  "video": [
+    {
+      "codec": "mpeg2",
+      "color_space": "smpte170m",
+      "default": true,
+      "display_aspect": [
+        4,
+        3
+      ],
+      "frame_rate": "29.97",
+      "hdr": "sdr",
+      "height": 480,
+      "interlaced": true,
+      "measured_cicp": null,
+      "mvc": false,
+      "pid": 224,
+      "resolution": "480i",
+      "secondary": false,
+      "width": 720
+    }
+  ]
+}

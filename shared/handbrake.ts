@@ -19,7 +19,7 @@ export function handbrakeArgs(input: string, output: string, opts: EncodeOptions
     "--format", "av_mkv",
     "--markers",
     "--encoder", opts.encoder,
-    "--encoder-preset", encoderPreset(opts.encoder, opts.quality),
+    "--encoder-preset", encoderPreset(opts.encoder, opts.quality, opts.speed),
   ];
   if (opts.targetSizeBytes && opts.targetSizeBytes > 0 && (opts.durationSec || 0) > 0) {
     const kbps = videoBitrateForTarget(opts.targetSizeBytes, opts.durationSec!, audioBitsPerSec(opts));

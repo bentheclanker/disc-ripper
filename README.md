@@ -1,6 +1,6 @@
 # Spindle
 
-A Windows desktop app for **movie DVDs** and **game discs you already own**. It finds the main movie on a DVD and saves it as an MKV with **every audio track, every subtitle track and the chapter marks**, and can **make the file smaller** with your NVIDIA GPU (NVENC). A **Games** section can rip unprotected PC, PlayStation and PlayStation 2 discs, or import dumps you made on your own console, verify them against a Redump DAT you provide, compress to CHD (and RVZ if you have Dolphin), and launch a user-installed emulator. A **Player** (v0.4) plays your ripped movies, any video file and DVDs from the drive, with a **live upscaler** (FSR 1, Anime4K, or NVIDIA RTX Video Super Resolution where the driver supports it) and an **AI upscale to a new file** (Real-ESRGAN).
+A Windows desktop app for **movie DVDs** and **game discs you already own**. It finds the main movie on a DVD and saves it as an MKV with **every audio track, every subtitle track and the chapter marks**, and can **make the file smaller** with your NVIDIA GPU (NVENC). A **Games** section can rip unprotected PC, PlayStation and PlayStation 2 discs, or import dumps you made on your own console, verify them against a Redump DAT you provide, compress to CHD (and RVZ if you have Dolphin), and launch a user-installed emulator. A **Player** (v0.4) plays your ripped movies, any video file and DVDs from the drive, with a **live upscaler** (FSR 1, Anime4K, or NVIDIA RTX Video Super Resolution where the driver supports it) and an **AI upscale to a new file** (Real-ESRGAN). **v0.5** adds a choice of rip engine (MakeMKV or **freemkv**, both installed by you), a **Browser** tab that live-upscales web videos without DRM, **batch** ripping, **watch folders**, **hardware auto-tuning** (including emulator upscaling) and a **background mode** in the tray that asks what to do when you insert a disc.
 
 Spindle is a **front end**. It contains **no decryption or circumvention code**, downloads none, and does not ship or handle console keys, BIOS files, emulators, or Redump DAT files.
 
@@ -11,7 +11,8 @@ Spindle is a **front end**. It contains **no decryption or circumvention code**,
 | **VLC engine** 3.0.24 (official libVLC + plugins, LGPL/GPL, trimmed, **libdvdcss removed**) | Yes | Playback in the Player |
 | **FFmpeg** n8.1.3 (BtbN LGPL shared build; the GPL build embeds libdvdcss, so it isn't used) | Yes | AI upscale: frame extract, encode, mux |
 | **Real-ESRGAN ncnn-vulkan** v0.2.5.0 (BSD/MIT) + models | Yes | AI upscale |
-| MakeMKV (`makemkvcon64.exe`) | No — install from [makemkv.com](https://www.makemkv.com/download/) | Reading a movie DVD |
+| MakeMKV (`makemkvcon64.exe`) | No — install from [makemkv.com](https://www.makemkv.com/download/) | Reading a movie DVD (default engine) |
+| freemkv (`freemkv.exe`, MIT) | No — install from [github.com/freemkv/freemkv](https://github.com/freemkv/freemkv/releases). Spindle does not bundle, download or auto-install it, and passes it no keys. | Reading a movie DVD (optional engine) |
 | DolphinTool, DuckStation, PCSX2, Dolphin, xemu, Xenia, RPCS3 | No — install from each project's official site | RVZ conversion (DolphinTool) and launching games |
 
 Licence texts and a source offer for the bundled GPL tools are in the `licenses` folder (and in the installed app under `resources/licenses`).
@@ -67,6 +68,43 @@ RTX VSR is a **driver feature**. Chromium (and so Electron) asks the NVIDIA driv
 
 Real-ESRGAN (realesr-animevideov3 ×2/×3/×4 for animation and older video, or realesrgan-x4plus for live action) on your GPU via Vulkan, in 20-second chunks: ffmpeg extracts frames (deinterlacing interlaced DVDs), Real-ESRGAN upscales, ffmpeg encodes (HEVC/AV1/H.264 NVENC on NVIDIA, or SVT-AV1 on any CPU), then all audio, subtitle and attachment tracks plus chapters and metadata are copied from the original into `<name> (AI 1080p).mkv`. Progress, frames/s, ETA and Cancel (removes the temporary folder), with a size, time and temp-space estimate up front. It is slow: a 2-hour DVD typically takes hours.
 
+## New in v0.5
+
+### Rip engine: MakeMKV or freemkv
+- **Options → Rip engine** chooses which program you installed reads the disc. Spindle finds `freemkv` on PATH or you browse to the exe. Spindle doesn't bundle, download or install freemkv, and adds **no decryption code, keys or keydb handling** of its own.
+- freemkv's title scan (`freemkv disc://D: json://…`), the main-title pick, progress and output feed the same job flow, then the bundled HandBrakeCLI shrinks as before. If freemkv's output can't be understood, Spindle says so (a clear "degraded" state) instead of guessing.
+
+### Browser tab (live upscaling of web video)
+- An in-app Chromium view (own storage partition, address bar, back/forward/reload). Spindle finds the page's main `<video>` and draws an **FSR 1** or **Anime4K** upscaled copy over it on your GPU, with an on/off toggle, sharpening and a split/side-by-side compare.
+- **Only non-DRM video.** Spindle includes **no Widevine and no way around EME/DRM**. Encrypted (EME) videos and cross-origin videos without CORS are detected and explained; they still play normally, just not upscaled. For RTX Video Super Resolution on streaming sites use Chrome or Edge.
+- Permissions are denied (except fullscreen), downloads are blocked, and pop-ups open in the same view.
+
+### Batch mode
+- Rip several discs in a row: Spindle ejects, waits for the next disc, names each one (prefix, numbering, disc label) and shows a summary of done, failed and skipped discs.
+
+### Watch folders
+- Pick folders; new MKV (or any video) files are shrunk with the preset you choose once they stop changing. Originals are **never touched** unless you turn on "Delete the original" for that folder. A processed log means files aren't done twice, also after a restart.
+
+### Hardware auto-tuning
+- Detects the GPU (NVIDIA model, NVENC generation, AV1 on RTX 40/50, video memory, driver), CPU threads and RAM, then picks the shrink encoder, preset, files at once and Real-ESRGAN tile size. All are shown with the reasons, and you can override any of them.
+- **Emulator upscaling at launch:** Spindle picks an internal resolution for each emulator from the GPU class (for example an RTX 5060 aims at about 1440p: DuckStation 6×, PCSX2 3× + CAS, Dolphin 3×, xemu 3×, Xenia 2× + FSR, RPCS3 200% + FSR) and shows it in each game's launch dialog with Auto / Custom / Off. Only documented options are used, and **your global emulator settings are never edited**:
+
+| Emulator | How Spindle passes it |
+| --- | --- |
+| Dolphin | `-C GFX.Settings.InternalResolution=N` (for this launch) |
+| Xenia | `--draw_resolution_scale_x/y=N`, `--postprocess_scaling_and_sharpening=fsr` |
+| PCSX2 | `-gamecfg <file>`: a Spindle-made game-settings INI (`[EmuCore/GS] upscale_multiplier`, `CASMode`, `CASSharpness`) |
+| RPCS3 | `--config <file>`: a copy of your `config.yml` with Video › Resolution Scale and Output Scaling Mode = FidelityFX Super Resolution |
+| xemu | `-config_path <file>`: a copy of your `xemu.toml` with `[display.quality] surface_scale`; if your xemu.toml isn't found, Spindle tells you what to set instead |
+| DuckStation | No command-line overrides exist, so only with your OK: a per-game file `gamesettings/<serial>.ini` (`[GPU] ResolutionScale`), never overwriting one you have |
+
+  Generated files live in Spindle's own folder (`emulator-overrides`). **No DLSS**: emulators don't provide the motion vectors DLSS needs, so it can't be injected. The Player's RTX mode is unchanged.
+
+### Background mode
+- A tray icon. Closing the window keeps Spindle in the tray; **Quit** is in the tray menu. **Start with Windows (minimised)** is on by default (Options → Background).
+- When you insert a disc, Spindle **asks each time**: Rip and shrink, Rip only, or Ignore (a small window if Spindle is in the tray). Nothing is ripped without your answer; the question times out to Ignore.
+- Watch folders keep running in the background, and a Windows notification tells you when a job finishes or fails.
+
 ## Games
 
 - **Rip from a PC drive:** PC game discs (ISO), PlayStation (raw BIN/CUE, 2352-byte sectors, with subchannel data if the drive allows it) and PlayStation 2 (ISO from a DVD or CD). No DRM or encryption circumvention.
@@ -83,9 +121,9 @@ Real-ESRGAN (realesr-animevideov3 ×2/×3/×4 for animation and older video, or 
 
 ## First run (Windows)
 
-1. Run `Spindle-Setup-0.4.0-x64.exe`, or use the portable `Spindle-Portable-0.4.0-x64.exe`. Windows will warn because the installer is unsigned: click **More info**, then **Run anyway**.
+1. Run `Spindle-Setup-0.5.0-x64.exe`, or use the portable `Spindle-Portable-0.5.0-x64.exe`. Windows will warn because the installer is unsigned: click **More info**, then **Run anyway**.
 2. Open Spindle. Accept the notice. HandBrakeCLI is already included.
-3. To rip a **movie** DVD: install **MakeMKV** from makemkv.com and run it once so it has its beta key (see the MakeMKV forum for the current free key). If a tool is missing, use the buttons to get it, then **Check again**.
+3. To rip a **movie** DVD: install **MakeMKV** from makemkv.com and run it once so it has its beta key (see the MakeMKV forum for the current free key), or install **freemkv** yourself and choose it under Options → Rip engine. If a tool is missing, use the buttons to get it, then **Check again**.
 4. If you see "MakeMKV is set to skip some audio or subtitle languages", press **Keep all tracks**. Close the MakeMKV window first, otherwise it can overwrite the change when it exits.
 5. **Movies → From a disc:** insert a DVD, press **Read disc** (this can take a minute or two), check the pick, optionally look up details with a TMDb key, choose a size, then press **Rip and shrink**.
 6. **Movies → Make smaller:** add MKV files, choose a size, then press **Make smaller**.
@@ -99,7 +137,11 @@ npm install
 npm test            # unit tests (parsers, naming, DAT matching, game jobs, secrets, TMDb mocks)
 npm run smoke       # end-to-end run of the real app under Xvfb with fake makemkvcon/HandBrakeCLI
 npm run smoke:player # real libVLC playback under Xvfb (Linux system libvlc + shim): tracks, shortcuts, FSR/Anime4K, compare, DVD folders
-npm run screenshots # UI screenshots in demo mode under Xvfb
+npm run screenshots # UI screenshots in demo mode under Xvfb (01–19)
+npm run screenshots:v5 # v0.5 screenshots 20–42 (browser shots use real WebGL2; 24–27 are real freemkv runs)
+npm run smoke:browser # Browser tab: live FSR/Anime4K on a local page, cross-origin and Clear Key EME pages detected
+npm run smoke:freemkv # real freemkv CLI (FREEMKV_BIN, not bundled) ripping an authored test DVD folder, rip only and rip+shrink
+npm run smoke:background # batch of two discs, disc question in the window and from the tray, watch folder once-only
 npm run bundle:tools # download and verify official HandBrakeCLI, chdman, VLC, FFmpeg, Real-ESRGAN (checksums in vendor/manifest.json); strips libdvdcss and checks every DLL
 npm run check:win-vlc # play a sample through the bundled Windows libVLC + spindle_vmem.dll under wine
 npm run dist:win    # unsigned NSIS installer and portable exe (needs wine on Linux)

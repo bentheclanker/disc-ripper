@@ -1,0 +1,12 @@
+freemkv 1.8.11
+
+Title 1 (0h 04m, 0.2 GB)
+Opening dir:///tmp/fmkv/auth/BIG/...OK
+  Streams: 2
+    MPEG-2 480i — MPEG-2 480i
+    1. AC-3 mono und — Dolby Digital 1.0
+  Duration: 0:04:00
+Opening mkv:///tmp/fmkv/out/Big.mkv...OK
+
+Complete: 182.4 MB in 1s (280 MB/s)
+

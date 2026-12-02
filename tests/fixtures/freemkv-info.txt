@@ -1,0 +1,17 @@
+freemkv 1.8.11
+
+Titles
+
+   1. VTS_01_1.VOB     0h 00m    0.0 GB
+
+      Video:     MPEG-2 480i 29.97fps
+
+      Audio:     1. English DD mono (Dolby Digital 1.0)
+                 2. French DD mono (Dolby Digital 1.0)
+
+   2. VTS_02_2.VOB     0h 00m    0.0 GB
+
+      Video:     MPEG-2 480i 29.97fps
+
+      Audio:     1. Undetermined DD mono (Dolby Digital 1.0)
+

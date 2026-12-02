@@ -5,6 +5,7 @@ import { parseHandbrakeVersion, parseNvencEncoders } from "../shared/handbrake";
 import type { EmulatorInfo } from "../shared/games";
 import { emulatorCandidates } from "../shared/games";
 import type { ToolStatus } from "../shared/types";
+import { compareVersions, FREEMKV_TESTED_VERSION, parseFreemkvVersion } from "../shared/freemkv";
 import { runCollect } from "./run";
 
 export const MAKEMKV_DOWNLOAD_URL = "https://www.makemkv.com/download/";
@@ -80,6 +81,29 @@ export function findHandbrake(override?: string): string | undefined {
   return firstExisting([
     ...handbrakeCandidates(process.platform, process.env, os.homedir(), override),
     ...pathCandidates(process.platform, process.env.PATH || process.env.Path, names),
+  ]);
+}
+
+/** freemkv is user-installed only (never bundled or downloaded by Spindle). */
+export function freemkvCandidates(platform: string, env: Env, home: string, override?: string): string[] {
+  const out: string[] = [];
+  if (override) out.push(override);
+  if (platform === "win32") {
+    const pf = [env["ProgramFiles"], env["ProgramW6432"], "C:\\Program Files"].filter(Boolean) as string[];
+    for (const base of new Set(pf)) out.push(path.win32.join(base, "freemkv", "freemkv.exe"));
+    if (env["LOCALAPPDATA"]) out.push(path.win32.join(env["LOCALAPPDATA"], "Programs", "freemkv", "freemkv.exe"), path.win32.join(env["LOCALAPPDATA"], "freemkv", "freemkv.exe"));
+  } else {
+    out.push("/usr/local/bin/freemkv", "/usr/bin/freemkv", path.posix.join(home, ".cargo", "bin", "freemkv"), path.posix.join(home, ".local", "bin", "freemkv"));
+  }
+  return out;
+}
+
+export function findFreemkv(override?: string): string | undefined {
+  if (override) return firstExisting([override]);
+  const names = process.platform === "win32" ? ["freemkv.exe", "freemkv-cli-x86_64-windows.exe"] : ["freemkv"];
+  return firstExisting([
+    ...pathCandidates(process.platform, process.env.PATH || process.env.Path, names),
+    ...freemkvCandidates(process.platform, process.env, os.homedir()),
   ]);
 }
 
@@ -162,6 +186,7 @@ export async function detectTools(overrides: {
   bundledHandbrake?: string;
   bundledChdman?: string;
   dolphinToolPath?: string;
+  freemkvPath?: string;
 }): Promise<ToolStatus> {
   const status: ToolStatus = {
     makemkv: { found: false },
@@ -178,6 +203,21 @@ export async function detectTools(overrides: {
     const r = await runCollect(mk, [], 10000);
     const v = /MakeMKV v([\d.]+)/.exec(r.stdout + r.stderr);
     if (v) status.makemkv.version = v[1];
+  }
+  const fm = findFreemkv(overrides.freemkvPath);
+  status.freemkv = { found: false };
+  if (fm) {
+    status.freemkv = { found: true, path: fm };
+    const r = await runCollect(fm, ["--version"], 10000);
+    const v = parseFreemkvVersion(r.stdout + r.stderr);
+    if (v) {
+      status.freemkv.version = v;
+      status.freemkv.untested = compareVersions(v, FREEMKV_TESTED_VERSION) !== 0;
+    } else {
+      status.freemkv.problem = "This program didn't report a freemkv version. Check it is the freemkv CLI.";
+    }
+  } else if (overrides.freemkvPath) {
+    status.freemkv.problem = "The freemkv path you chose no longer exists.";
   }
   const sysHb = findHandbrake();
   const hb = resolveTool({

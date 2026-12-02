@@ -2,13 +2,19 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { handbrakeArgs, isNvencEncoder, parseHandbrakeProgress, parseScanCounts, parseScanDetails } from "../shared/handbrake";
 import { applyProgressLine, ripArgs, summariseRip, type MkvProgress } from "../shared/makemkv";
+import { freemkvRipArgs, parseFreemkvProgress, summariseFreemkvRip } from "../shared/freemkv";
+import { formatBytes } from "../shared/duration";
 import { movieDestination, safeFileName, uniqueName } from "../shared/naming";
 import { percentSaved } from "../shared/size";
 import type { EncodeOptions, JobState, MkvInfo, QueueItemState, TitleInfo } from "../shared/types";
 import { runCollect, runStreaming, type RunHandle } from "./run";
 
+export type EngineRequest = { kind: "makemkv" } | { kind: "freemkv"; path: string; source: string };
+
 export interface JobRequest {
   makemkvPath: string;
+  /** Defaults to MakeMKV. For freemkv, title.index is 0-based and passed as `-t index+1`. */
+  engine?: EngineRequest;
   handbrakePath?: string;
   driveIndex: number;
   title: TitleInfo;
@@ -200,34 +206,63 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
       workDir = path.join(req.outputDir, `.spindle-work-${Date.now()}`);
       fs.mkdirSync(workDir, { recursive: true });
 
-      push({ stage: "ripping", stageLabel: "Saving the movie from the disc", percent: 0, stagePercent: 0 });
+      push({ stage: "ripping", stageLabel: "Saving the movie from the disc", percent: 0, stagePercent: 0, engine: req.engine?.kind ?? "makemkv" });
       const ripShare = shrink ? 50 : 92;
-      const prog: MkvProgress = {};
-      let ripText = "";
-      current = runStreaming(
-        req.makemkvPath,
-        ripArgs(req.driveIndex, req.title.index, workDir, req.minLengthSec),
-        (line) => {
+      let ripped: string | undefined;
+      if (req.engine?.kind === "freemkv") {
+        const out = path.join(workDir, "title.mkv");
+        let ripText = "";
+        let sawPercent = false;
+        current = runStreaming(req.engine.path, freemkvRipArgs(req.engine.source, out, req.title.index + 1), (line) => {
+          const p = parseFreemkvProgress(line);
+          if (p) {
+            if (p.percent !== undefined) {
+              sawPercent = true;
+              push({ stagePercent: p.percent, percent: Math.round(p.percent * ripShare) / 100, stageLabel: "Saving the movie from the disc (freemkv)", eta: p.eta, indeterminate: false });
+            } else if (!sawPercent) {
+              push({ indeterminate: true, stageLabel: `Saving the movie (freemkv): ${formatBytes(p.doneBytes)} read${p.speed ? ` at ${p.speed}` : ""}. freemkv didn't report a total, so there's no percentage.` });
+            }
+            return;
+          }
           ripText += line + "\n";
           hooks.onLog(line);
-          if (applyProgressLine(prog, line) && prog.total !== undefined) {
-            const pct = Math.round(prog.total * 1000) / 10;
-            push({ stagePercent: pct, percent: Math.round(pct * ripShare) / 100, stageLabel: prog.label || "Saving the movie from the disc" });
-          }
-        },
-      );
-      const rip = await current.done;
-      if (cancelled || rip.cancelled) return finish("cancelled");
-      const summary = summariseRip(ripText);
-      const ripped = fs.existsSync(workDir) ? findLargestMkv(workDir) : undefined;
-      if (rip.code !== 0 && !ripped) {
-        throw new Error(summary.problems[0] || `MakeMKV stopped with an error (code ${rip.code}). See the log.`);
+        });
+        const rip = await current.done;
+        if (cancelled || rip.cancelled) return finish("cancelled");
+        const sum = summariseFreemkvRip(ripText, rip.code);
+        ripped = fs.existsSync(out) && fs.statSync(out).size > 0 ? out : fs.existsSync(workDir) ? findLargestMkv(workDir) : undefined;
+        if (!sum.ok || !ripped) throw new Error(sum.problems[0] || `freemkv stopped with an error (code ${rip.code}). See the log.`);
+        if (sum.damaged) state.warnings.push("freemkv reported a damaged but usable copy. Check the result plays through.");
+        for (const p of sum.problems) if (!state.warnings.includes(p)) state.warnings.push(p);
+        push({ indeterminate: false });
+      } else {
+        const prog: MkvProgress = {};
+        let ripText = "";
+        current = runStreaming(
+          req.makemkvPath,
+          ripArgs(req.driveIndex, req.title.index, workDir, req.minLengthSec),
+          (line) => {
+            ripText += line + "\n";
+            hooks.onLog(line);
+            if (applyProgressLine(prog, line) && prog.total !== undefined) {
+              const pct = Math.round(prog.total * 1000) / 10;
+              push({ stagePercent: pct, percent: Math.round(pct * ripShare) / 100, stageLabel: prog.label || "Saving the movie from the disc" });
+            }
+          },
+        );
+        const rip = await current.done;
+        if (cancelled || rip.cancelled) return finish("cancelled");
+        const summary = summariseRip(ripText);
+        ripped = fs.existsSync(workDir) ? findLargestMkv(workDir) : undefined;
+        if (rip.code !== 0 && !ripped) {
+          throw new Error(summary.problems[0] || `MakeMKV stopped with an error (code ${rip.code}). See the log.`);
+        }
+        if (!ripped || (!summary.ok && summary.saved === 0)) {
+          throw new Error(summary.problems[0] || "MakeMKV didn't save a file. See the log for details.");
+        }
+        if (summary.failed > 0) state.warnings.push("MakeMKV reported a problem saving part of the movie. Check the result plays through.");
+        for (const p of summary.problems) if (!state.warnings.includes(p)) state.warnings.push(p);
       }
-      if (!ripped || (!summary.ok && summary.saved === 0)) {
-        throw new Error(summary.problems[0] || "MakeMKV didn't save a file. See the log for details.");
-      }
-      if (summary.failed > 0) state.warnings.push("MakeMKV reported a problem saving part of the movie. Check the result plays through.");
-      for (const p of summary.problems) if (!state.warnings.includes(p)) state.warnings.push(p);
 
       const sourceBytes = fs.statSync(ripped).size;
       let finalSource = ripped;
@@ -518,7 +553,7 @@ export function startShrinkQueue(req: ShrinkQueueRequest, hooks: JobHooks): JobH
 }
 
 /** Used by the main process when scanning an MKV with HandBrakeCLI. */
-export async function scanMkvFile(handbrakePath: string, file: string): Promise<MkvInfo> {
+export async function scanMkvFile(handbrakePath: string, file: string, anyVideo = false): Promise<MkvInfo> {
   const name = path.basename(file);
   let sizeBytes = 0;
   try {
@@ -526,7 +561,7 @@ export async function scanMkvFile(handbrakePath: string, file: string): Promise<
   } catch {
     return { path: file, name, sizeBytes: 0, error: "That file couldn't be found." };
   }
-  if (!file.toLowerCase().endsWith(".mkv")) return { path: file, name, sizeBytes, error: "Only MKV files can be made smaller here." };
+  if (!anyVideo && !file.toLowerCase().endsWith(".mkv")) return { path: file, name, sizeBytes, error: "Only MKV files can be made smaller here." };
   const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 60000);
   const d = parseScanDetails(scan.stdout + "\n" + scan.stderr);
   return {

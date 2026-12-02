@@ -1,3 +1,7 @@
+import type { BatchOptions, BatchState } from "./batch";
+import type { DiscChoice, DiscPromptInfo } from "./background";
+import type { HwDetect, HwTune } from "./hwtune";
+import type { WatchActivity, WatchFolder, WatchLogEntry } from "./watch";
 import type { SecretId } from "./secrets";
 import type { EmulatorId, GameEntry, GamePlatform } from "./games";
 import type { GameHit } from "./gameMeta";
@@ -90,8 +94,8 @@ export interface EmulatorStatus {
   path?: string;
 }
 
-export type BrowseKind = "makemkv" | "handbrake" | "chdman" | "dolphinTool" | EmulatorId;
-export type DownloadKind = "makemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | EmulatorId;
+export type BrowseKind = "makemkv" | "freemkv" | "handbrake" | "chdman" | "dolphinTool" | EmulatorId;
+export type DownloadKind = "makemkv" | "freemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | EmulatorId;
 
 export interface UserVlcInfo { found: boolean; dir?: string; hasDvdcss: boolean; is64bit?: boolean; note: string }
 
@@ -185,7 +189,8 @@ export interface SpindleApi {
   startGameJob(args: GameStartArgs): Promise<{ ok: boolean; error?: string }>;
   cancelGameJob(): Promise<void>;
   listEmulators(): Promise<EmulatorStatus[]>;
-  launchGame(id: string, emulatorId?: EmulatorId): Promise<{ ok: boolean; error?: string }>;
+  launchGame(id: string, emulatorId?: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride): Promise<{ ok: boolean; error?: string }>;
+  upscalePlan(id: string, emulatorId: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride): Promise<{ ok: boolean; error?: string; plan?: import("./emuUpscale").EmuUpscalePlan }>;
   onGameJobState(cb: (s: GameJobState) => void): () => void;
   playerSetup(): Promise<PlayerSetup>;
   playerConnect(): Promise<{ ok: boolean; error?: string; origin?: string; version?: string }>;
@@ -203,5 +208,29 @@ export interface SpindleApi {
   aiStart(path: string, options: AiOptions): Promise<{ ok: boolean; error?: string }>;
   aiCancel(): Promise<void>;
   onAiState(cb: (s: AiJobView) => void): () => void;
+  // v0.5
+  hardware(refresh?: boolean): Promise<HardwareInfo>;
+  applyHardware(): Promise<Settings>;
+  watchState(): Promise<WatchInfo>;
+  addWatchFolder(): Promise<Settings | null>;
+  updateWatchFolder(id: string, patch: Partial<WatchFolder>): Promise<Settings>;
+  removeWatchFolder(id: string): Promise<Settings>;
+  chooseWatchOutput(id: string): Promise<Settings>;
+  watchScanNow(): Promise<WatchInfo>;
+  onWatchState(cb: (s: WatchInfo) => void): () => void;
+  batchState(): Promise<BatchState>;
+  batchStart(o: BatchOptions): Promise<{ ok: boolean; error?: string }>;
+  batchStop(): Promise<void>;
+  batchReset(): Promise<void>;
+  onBatchState(cb: (s: BatchState) => void): () => void;
+  discPrompt(): Promise<DiscPromptInfo | null>;
+  chooseDisc(choice: DiscChoice): Promise<void>;
+  onDiscPrompt(cb: (p: DiscPromptInfo | null) => void): () => void;
+  onOpenDisc(cb: (letter: string) => void): () => void;
+  hideToTray(): Promise<void>;
 }
+
+export interface HardwareInfo { detect: HwDetect; tune: HwTune; source: string; settings: Settings }
+
+export interface WatchInfo { folders: WatchFolder[]; activity: WatchActivity[]; log: WatchLogEntry[]; enabled: boolean }
 

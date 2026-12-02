@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import type { EmulatorStatus, GameJobState, OpticalDrive } from "../shared/api";
 import { PLATFORMS, emulatorsFor, platformById, type GameEntry, type GamePlatform } from "../shared/games";
 import { formatBytes } from "../shared/duration";
+import { EMULATORS, type EmulatorId } from "../shared/games";
+import { EmuLaunchDialog } from "./EmuLaunchDialog";
 
 const api = () => window.spindle;
 const idle: GameJobState = { stage: "idle", percent: 0, stageLabel: "", outputs: [], warnings: [] };
@@ -38,6 +40,7 @@ export function GamesView({
   const [job, setJob] = useState<GameJobState>(idle);
   const [notice, setNotice] = useState<string | null>(null);
   const [toolsNote, setToolsNote] = useState("");
+  const [launching, setLaunching] = useState<{ gameId: string; emu: EmulatorId } | null>(null);
 
   const refresh = async () => {
     setGames(await api().listGames());
@@ -60,6 +63,11 @@ export function GamesView({
   }, []);
 
   useEffect(() => { setToChd(compressToChd); }, [compressToChd]);
+  useEffect(() => {
+    // Demo/screenshot hook: open the launch dialog for a game and emulator.
+    window.__emuLaunch = (gameId: string, emu: EmulatorId) => { setSelected(gameId); setLaunching({ gameId, emu }); };
+    return () => { delete window.__emuLaunch; };
+  }, []);
 
   const current = games.find((g) => g.id === selected) || games.find((g) => g.datMatch?.status === "ok") || games[0];
   const plat = platformById(platform);
@@ -139,10 +147,7 @@ export function GamesView({
                 {emulatorsFor(current.platform).map((e) => {
                   const st = emus.find((x) => x.id === e.id);
                   return (
-                    <button key={e.id} className="primary" disabled={!st?.found} onClick={async () => {
-                      const r = await api().launchGame(current.id, e.id);
-                      if (!r.ok) setNotice(r.error || "Couldn't launch.");
-                    }}>{st?.found ? `Open in ${e.label}` : `${e.label} not found`}</button>
+                    <button key={e.id} className="primary" disabled={!st?.found} onClick={() => setLaunching({ gameId: current.id, emu: e.id })}>{st?.found ? `Open in ${e.label}` : `${e.label} not found`}</button>
                   );
                 })}
                 {emulatorsFor(current.platform).map((e) => (
@@ -239,6 +244,11 @@ export function GamesView({
           <GameProgress job={job} />
         </div>
       )}
+      {launching && (() => {
+        const g = games.find((x) => x.id === launching.gameId);
+        const e = EMULATORS.find((x) => x.id === launching.emu);
+        return g && e ? <EmuLaunchDialog game={g} emu={e} onClose={() => setLaunching(null)} onError={(m) => { setNotice(m); setLaunching(null); }} /> : null;
+      })()}
     </div>
   );
 }

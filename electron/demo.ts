@@ -1,3 +1,5 @@
+import type { BatchState } from "../shared/batch";
+import type { WatchActivity, WatchFolder, WatchLogEntry } from "../shared/watch";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseDiscInfo, parseDrives } from "../shared/makemkv";
@@ -48,8 +50,43 @@ export function demoTools(s: DemoScenario): ToolStatus {
     dolphinTool,
     gpu: { name: "NVIDIA GeForce RTX 5060", nvidia: true },
     platform: "win32",
+    freemkv: { found: true, path: "C:\\Users\\Ben\\Tools\\freemkv\\freemkv.exe", version: "1.8.11" },
   };
 }
+
+const ago = (min: number) => Date.now() - min * 60_000;
+
+export const DEMO_BATCH: BatchState = {
+  phase: "waiting",
+  options: { pattern: "{disc}", shrink: true, unsure: "rip-best" },
+  startedAt: ago(96),
+  message: "Disc ejected. Disc 3 done. Insert the next disc, or press Finish batch.",
+  items: [
+    { n: 1, discLabel: "HIGH_PLAINS_DRIFTER", name: "High Plains Drifter", status: "done", titleIndex: 0, confidence: "high", percent: 100, output: "C:\\Users\\Ben\\Videos\\Spindle\\High Plains Drifter.mkv", sourceBytes: 5_412_000_000, outputBytes: 1_402_000_000, savedPercent: 74.1, startedAt: ago(96), endedAt: ago(68) },
+    { n: 2, discLabel: "THE_LAST_LIGHTHOUSE_WS", name: "The Last Lighthouse", status: "done", titleIndex: 2, confidence: "medium", percent: 100, output: "C:\\Users\\Ben\\Videos\\Spindle\\The Last Lighthouse.mkv", sourceBytes: 6_105_000_000, outputBytes: 1_688_000_000, savedPercent: 72.4, warnings: ["Not sure which title is the movie; ripped the best guess (title 3)."], startedAt: ago(66), endedAt: ago(35) },
+    { n: 3, discLabel: "STEEL_HARBOR", name: "Steel Harbor", status: "failed", error: "MakeMKV couldn't read the disc (scratched?).", startedAt: ago(33), endedAt: ago(29) },
+    { n: 4, discLabel: "NORTHERN_LIGHTS_D1", name: "Northern Lights", status: "done", titleIndex: 0, confidence: "high", percent: 100, output: "C:\\Users\\Ben\\Videos\\Spindle\\Northern Lights.mkv", sourceBytes: 4_870_000_000, outputBytes: 1_190_000_000, savedPercent: 75.6, startedAt: ago(28), endedAt: ago(1) },
+  ],
+};
+
+const REC = "C:\\Users\\Ben\\Videos\\Recordings";
+const CAP = "D:\\Capture\\Camcorder";
+export const DEMO_WATCH: { folders: WatchFolder[]; activity: WatchActivity[]; log: WatchLogEntry[] } = {
+  folders: [
+    { id: "w1", path: REC, enabled: true, preset: "balanced", encoder: null, outputDir: null, types: "mkv", includeSubfolders: false, deleteOriginal: false, includeExisting: false },
+    { id: "w2", path: CAP, enabled: true, preset: "small", encoder: "nvenc_h265", outputDir: "D:\\Capture\\Smaller", types: "video", includeSubfolders: true, deleteOriginal: false, includeExisting: false },
+  ],
+  activity: [
+    { path: `${REC}\\Match night 2026-11-30.mkv`, folderId: "w1", status: "encoding", percent: 41.5, eta: "6m 10s", at: ago(3) },
+    { path: `${CAP}\\Tape 07.mp4`, folderId: "w2", status: "waiting", percent: 0, at: ago(1) },
+  ],
+  log: [
+    { key: "a", path: `${REC}\\Quiz night.mkv`, folderId: "w1", at: ago(50), result: "done", output: `${REC}\\Quiz night (smaller).mkv`, sourceBytes: 8_200_000_000, outputBytes: 1_930_000_000 },
+    { key: "b", path: `${CAP}\\Tape 06.mp4`, folderId: "w2", at: ago(140), result: "done", output: "D:\\Capture\\Smaller\\Tape 06 (smaller).mkv", sourceBytes: 3_100_000_000, outputBytes: 880_000_000 },
+    { key: "c", path: `${CAP}\\Tape 05.mp4`, folderId: "w2", at: ago(190), result: "failed", error: "HandBrake stopped: the file is damaged near 00:41:12." },
+    { key: "d", path: `${REC}\\Old stream.mkv`, folderId: "w1", at: ago(60 * 24 * 3), result: "skipped-existing" },
+  ],
+};
 
 export function demoDrives(root: string, s: DemoScenario): DriveInfo[] {
   const drives = parseDrives(fx(root, "makemkv-drives.txt"));

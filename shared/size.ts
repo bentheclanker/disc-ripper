@@ -60,7 +60,8 @@ export function qualityScale(quality: number, ref = 24): number {
   return Math.pow(2, (ref - quality) / 6);
 }
 
-export function encoderPreset(encoder: EncoderId, quality: number): string {
+export function encoderPreset(encoder: EncoderId, quality: number, speed?: "slow" | "medium" | "fast"): string {
+  if (speed) return speed;
   if (encoder === "x265") return quality <= 20 ? "slow" : quality >= 28 ? "fast" : "medium";
   return quality <= 20 ? "slow" : quality >= 28 ? "fast" : "medium";
 }
@@ -165,6 +166,7 @@ export function optionsFromSettings(s: {
   sizePreset: SizePresetId;
   targetSizeGb?: number | null;
   audioMode: AudioMode;
+  encoderSpeed?: "auto" | "slow" | "medium" | "fast";
 }, extra: Partial<EncodeOptions> = {}): EncodeOptions {
   const target = s.sizePreset === "custom" && s.targetSizeGb && s.targetSizeGb > 0 ? Math.round(s.targetSizeGb * 1e9) : undefined;
   return {
@@ -172,6 +174,7 @@ export function optionsFromSettings(s: {
     quality: s.quality,
     audioMode: s.audioMode,
     targetSizeBytes: target,
+    speed: s.encoderSpeed && s.encoderSpeed !== "auto" ? s.encoderSpeed : undefined,
     ...extra,
   };
 }

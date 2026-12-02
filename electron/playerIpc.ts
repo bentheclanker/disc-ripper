@@ -26,6 +26,9 @@ export interface PlayerCtx {
   allow: (p: string) => void;
   loc: BundleLoc;
   playerArgs: string[];
+  /** Real-ESRGAN tile size chosen by hardware tuning (0 = auto). */
+  esrganTile?: () => number;
+  onAiEnd?: (s: AiJobState) => void;
 }
 
 const DEMO_SOURCE: SourceInfo = {
@@ -262,10 +265,14 @@ export function registerPlayer(ctx: PlayerCtx) {
     let outDir = path.dirname(file);
     try { fs.accessSync(outDir, fs.constants.W_OK); } catch { outDir = ctx.settings().outputDir; }
     const opts: AiOptions = { ...DEFAULT_AI, ...options };
+    // Hardware auto-tune picks a Real-ESRGAN tile size from VRAM (0 = let Real-ESRGAN decide).
+    if (!opts.tileSize && ctx.esrganTile?.()) opts.tileSize = ctx.esrganTile!();
     const t = titleFromName(file.split(/[\\/]/).pop() ?? file);
     const job = startAiJob(tools, { source: file, outDir, options: opts, workRoot: outDir, title: t.year ? `${t.title} (${t.year})` : t.title }, (s) => {
       if (s.output) ctx.allow(s.output);
+      const was = aiState.stage;
       sendAi(s);
+      if (was !== s.stage && (s.stage === "done" || s.stage === "failed")) ctx.onAiEnd?.(s);
     });
     ai = job;
     return { ok: true };

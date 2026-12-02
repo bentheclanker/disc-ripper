@@ -1,0 +1,21 @@
+freemkv 1.8.11
+
+Titles (2 total, 2 selected):
+
+Title 1 (0h 00m, 0.0 GB)
+Opening dir:///tmp/fmkv/auth/DISC/...OK
+  Streams: 3
+    MPEG-2 480i — MPEG-2 480i
+    1. AC-3 mono eng — Dolby Digital 1.0
+    2. AC-3 mono fra — Dolby Digital 1.0
+  Duration: 0:00:29
+Opening json:///tmp/fmkv/t_t1.json...OK
+
+Title 2 (0h 00m, 0.0 GB)
+Opening dir:///tmp/fmkv/auth/DISC/...OK
+  Streams: 2
+    MPEG-2 480i — MPEG-2 480i
+    1. AC-3 mono und — Dolby Digital 1.0
+  Duration: 0:00:05
+Opening json:///tmp/fmkv/t_t2.json...OK
+

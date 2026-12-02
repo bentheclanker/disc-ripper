@@ -51,7 +51,8 @@ const api: SpindleApi = {
   startGameJob: (a) => ipcRenderer.invoke("games:start", a),
   cancelGameJob: () => ipcRenderer.invoke("games:cancel"),
   listEmulators: () => ipcRenderer.invoke("games:emulators"),
-  launchGame: (id, emulatorId) => ipcRenderer.invoke("games:launch", id, emulatorId),
+  launchGame: (id, emulatorId, upscale) => ipcRenderer.invoke("games:launch", id, emulatorId, upscale),
+  upscalePlan: (id, emulatorId, upscale) => ipcRenderer.invoke("games:upscalePlan", id, emulatorId, upscale),
   onGameJobState: (cb) => {
     const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
     ipcRenderer.on("game:state", fn);
@@ -81,6 +82,41 @@ const api: SpindleApi = {
     ipcRenderer.on("ai:state", fn);
     return () => ipcRenderer.removeListener("ai:state", fn);
   },
+  hardware: (refresh) => ipcRenderer.invoke("hw:get", refresh),
+  applyHardware: () => ipcRenderer.invoke("hw:apply"),
+  watchState: () => ipcRenderer.invoke("watch:get"),
+  addWatchFolder: () => ipcRenderer.invoke("watch:add"),
+  updateWatchFolder: (id, patch) => ipcRenderer.invoke("watch:update", id, patch),
+  removeWatchFolder: (id) => ipcRenderer.invoke("watch:remove", id),
+  chooseWatchOutput: (id) => ipcRenderer.invoke("watch:chooseOutput", id),
+  watchScanNow: () => ipcRenderer.invoke("watch:scanNow"),
+  onWatchState: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("watch:state", fn);
+    return () => ipcRenderer.removeListener("watch:state", fn);
+  },
+  batchState: () => ipcRenderer.invoke("batch:get"),
+  batchStart: (o) => ipcRenderer.invoke("batch:start", o),
+  batchStop: () => ipcRenderer.invoke("batch:stop"),
+  batchReset: () => ipcRenderer.invoke("batch:reset"),
+  onBatchState: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("batch:state", fn);
+    return () => ipcRenderer.removeListener("batch:state", fn);
+  },
+  discPrompt: () => ipcRenderer.invoke("prompt:get"),
+  chooseDisc: (c) => ipcRenderer.invoke("prompt:choose", c),
+  onDiscPrompt: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("background:discPrompt", fn);
+    return () => ipcRenderer.removeListener("background:discPrompt", fn);
+  },
+  onOpenDisc: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("background:openDisc", fn);
+    return () => ipcRenderer.removeListener("background:openDisc", fn);
+  },
+  hideToTray: () => ipcRenderer.invoke("app:hideToTray"),
 };
 
 // The player's frame/control MessagePort can't cross contextBridge, so hand it

@@ -8,6 +8,14 @@ import { MovieDetailsPanel, moviePayload, type PickedMovie } from "./MovieDetail
 import { GamesView } from "./GamesView";
 import { LibraryView } from "./LibraryView";
 import { PlayerView } from "./PlayerView";
+import { BackgroundSettings } from "./BackgroundSettings";
+import { BatchPanel, useBatch } from "./BatchPanel";
+import { BrowserView } from "./BrowserView";
+import { DiscPromptBody } from "./DiscPrompt";
+import { EngineCard, engineLabel, engineReady } from "./EngineCard";
+import { HardwarePanel } from "./HardwarePanel";
+import { WatchView } from "./WatchView";
+import type { DiscPromptInfo } from "../shared/background";
 
 const idleJob: JobState = { stage: "idle", percent: 0, stagePercent: 0, stageLabel: "", outputs: [], warnings: [] };
 const api = () => window.spindle;
@@ -50,8 +58,15 @@ function mkvEstimate(m: MkvInfo, s: Settings): EstimateInput {
 export function App() {
   const [version, setVersion] = useState("");
   const [demo, setDemo] = useState(false);
-  const [tab, setTab] = useState<"disc" | "shrink" | "library">("disc");
-  const [section, setSection] = useState<"movies" | "games" | "player">("movies");
+  const [tab, setTab] = useState<"disc" | "shrink" | "library" | "watch">("disc");
+  const [section, setSection] = useState<"movies" | "games" | "player" | "browser">("movies");
+  const [browserSeen, setBrowserSeen] = useState(false);
+  const [browseRequest, setBrowseRequest] = useState<{ url: string; n: number } | null>(null);
+  const [batchMode, setBatchMode] = useState(false);
+  const [batch] = useBatch();
+  const [prompt, setPrompt] = useState<DiscPromptInfo | null>(null);
+  const [platform, setPlatform] = useState("win32");
+  const [optionsFocus, setOptionsFocus] = useState<string | null>(null);
   const [playRequest, setPlayRequest] = useState<{ path: string; n: number } | null>(null);
   const [aiRequest, setAiRequest] = useState<{ path: string; n: number } | null>(null);
   const playFile = (p: string) => { setSection("player"); setPlayRequest({ path: p, n: Date.now() }); };
@@ -99,6 +114,7 @@ export function App() {
     a.info().then(async (i) => {
       setVersion(i.version);
       setDemo(i.demo);
+      setPlatform(i.platform);
       if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import") {
         setSection("games");
         if (i.demoScenario === "games-rip") setGameTab("rip");
@@ -117,13 +133,25 @@ export function App() {
     a.getSettings().then(setSettings);
     a.secretStatus().then(setSecrets);
     refreshTools().then((r) => {
-      if (r.tools.makemkv.found) void refreshDrives();
+      void a.getSettings().then((st) => { if (engineReady(st, r.tools)) void refreshDrives(); });
     });
     const offS = a.onJobState(setJob);
+    const offP = a.onDiscPrompt(setPrompt);
+    void a.discPrompt().then((p) => p && setPrompt(p));
+    const offO = a.onOpenDisc(async (letter) => {
+      setSection("movies");
+      setTab("disc");
+      setBatchMode(false);
+      const list = await refreshDrives();
+      const d = list.find((x) => x.device.toUpperCase().startsWith(letter.toUpperCase())) ?? list.find((x) => x.state === "inserted");
+      if (d) { setDriveIndex(d.index); window.setTimeout(() => document.getElementById("read-disc")?.click(), 50); }
+    });
     const offL = a.onLog((l) => setLogLines((prev) => [...prev.slice(-400), l]));
     return () => {
       offS();
       offL();
+      offP();
+      offO();
     };
   }, [refreshTools, refreshDrives]);
 
@@ -185,8 +213,16 @@ export function App() {
   }
 
   useEffect(() => {
+    if (section === "browser") setBrowserSeen(true);
+  }, [section]);
+
+  useEffect(() => {
     if (!demo) return;
     window.__demo = {
+      browse: (url) => { setSection("browser"); setBrowserSeen(true); setBrowseRequest({ url, n: Date.now() }); },
+      setBatchMode: (on) => { setSection("movies"); setTab("disc"); setBatchMode(on); },
+      showDiscPrompt: (on) => setPrompt(on ? { letter: "D", label: "THE_LAST_LIGHTHOUSE_WS", name: "The Last Lighthouse", engine: settings?.ripEngine ?? "makemkv", shrink: true, timeoutSec: 180 } : null),
+      scrollOptions: (id) => { setShowOptions(true); setOptionsFocus(id); },
       pickTitle: (i) => setSelected(i),
       setName,
       setPreset: (id) => {
@@ -222,7 +258,9 @@ export function App() {
   }
 
   const nvencOk = (tools?.handbrake.nvencEncoders.length ?? 0) > 0;
-  const toolsMissing = Boolean(section === "movies" && tab === "disc" && tools && !tools.makemkv.found);
+  const engineOk = Boolean(settings && tools && engineReady(settings, tools));
+  const toolsMissing = Boolean(section === "movies" && tab === "disc" && tools && settings && !engineOk);
+  const batchShown = batchMode || (batch && batch.phase !== "off");
 
   if (!settings || !report) return <div className="boot">Starting Spindle…</div>;
 
@@ -265,17 +303,21 @@ export function App() {
           <button className={`tabbtn ${section === "movies" ? "on" : ""}`} onClick={() => setSection("movies")} disabled={busy && job.kind === "game"}>Movies</button>
           <button className={`tabbtn ${section === "games" ? "on" : ""}`} onClick={() => setSection("games")} disabled={busy && job.kind !== "game"}>Games</button>
           <button className={`tabbtn ${section === "player" ? "on" : ""}`} onClick={() => setSection("player")}>Player</button>
+          <button className={`tabbtn ${section === "browser" ? "on" : ""}`} onClick={() => setSection("browser")}>Browser</button>
         </nav>
         {section === "movies" && (
           <nav className="tabs" aria-label="Mode">
             <button className={`tabbtn ${tab === "disc" ? "on" : ""}`} onClick={() => setTab("disc")} disabled={busy && job.kind === "shrink"}>From a disc</button>
             <button className={`tabbtn ${tab === "shrink" ? "on" : ""}`} onClick={() => setTab("shrink")} disabled={busy && job.kind === "rip"}>Make smaller</button>
             <button className={`tabbtn ${tab === "library" ? "on" : ""}`} onClick={() => setTab("library")}>Library</button>
+            <button className={`tabbtn ${tab === "watch" ? "on" : ""}`} onClick={() => setTab("watch")}>Watch folders</button>
           </nav>
         )}
         <button className="opts" onClick={() => setShowOptions(true)}>Options</button>
         <div className="chips">
-          <Chip ok={tools!.makemkv.found} label={tools!.makemkv.found ? `MakeMKV ${tools!.makemkv.version ?? ""}` : "MakeMKV missing"} />
+          {settings.ripEngine === "freemkv"
+            ? <Chip ok={Boolean(tools!.freemkv?.found)} warn={tools!.freemkv?.untested} label={tools!.freemkv?.found ? `freemkv ${tools!.freemkv.version ?? ""}` : "freemkv missing"} />
+            : <Chip ok={tools!.makemkv.found} label={tools!.makemkv.found ? `MakeMKV ${tools!.makemkv.version ?? ""}` : "MakeMKV missing"} />}
           <Chip ok={tools!.handbrake.found} warn={!tools!.handbrake.found} label={tools!.handbrake.found ? `HandBrake ${tools!.handbrake.version ?? ""}${tools!.handbrake.source === "bundled" ? " (bundled)" : ""}` : "HandBrake missing (needed to shrink)"} />
           <Chip ok={tools!.gpu.nvidia && nvencOk} warn label={tools!.gpu.nvidia ? (nvencOk || !tools!.handbrake.found ? tools!.gpu.name ?? "NVIDIA GPU" : `${tools!.gpu.name ?? "NVIDIA GPU"}, no NVENC in HandBrake`) : "No NVIDIA GPU found"} />
           {demo && <span className="chip demo">demo</span>}
@@ -284,19 +326,10 @@ export function App() {
 
       {toolsMissing && (
         <section className="setup">
-          <h2>MakeMKV is needed to rip movie DVDs</h2>
-          <p className="muted">Spindle does not include or download MakeMKV, and includes no decryption code. Install MakeMKV from the official site, then press Check again. HandBrakeCLI is bundled with this app for shrinking.</p>
+          <h2>{engineLabel(settings)} is needed to rip movie DVDs</h2>
+          <p className="muted">Spindle doesn't include or download a ripping program, and includes no decryption code. Choose the one you use, install it yourself, then press Check again. HandBrakeCLI is bundled with this app for shrinking.</p>
+          <EngineCard settings={settings} tools={tools!} onPatch={patch} onReport={setReport} onError={setNotice} />
           <div className="tool-cards">
-            <div className={`tool-card ${tools!.makemkv.found ? "ok" : ""}`}>
-              <h3>MakeMKV {tools!.makemkv.found ? "✓" : "(needed to rip a disc)"}</h3>
-              <p>Reads the disc and saves the movie as MKV. Free while it is in beta, using a current beta key from the MakeMKV forum, or buy a key from the author.</p>
-              {tools!.makemkv.found ? <code>{tools!.makemkv.path}</code> : (
-                <div className="row">
-                  <button className="primary" onClick={() => api().openDownload("makemkv")}>Open makemkv.com download page</button>
-                  <button onClick={async () => { const r = await api().browseTool("makemkv").catch((e: Error) => { setNotice(String(e.message || e)); return null; }); if (r) setReport(r); }}>I have it, find it…</button>
-                </div>
-              )}
-            </div>
             <div className={`tool-card ${tools!.handbrake.found ? "ok" : ""}`}>
               <h3>HandBrakeCLI {tools!.handbrake.found ? (tools!.handbrake.source === "bundled" ? "✓ bundled" : "✓") : "(needed to shrink)"}</h3>
               <p>Makes the movie smaller, from the disc or from an MKV you already have. Spindle ships the official Windows CLI (GPL) and uses it by default. You can still pick a copy you installed yourself in Options.</p>
@@ -309,12 +342,12 @@ export function App() {
             </div>
           </div>
           <div className="row">
-            <button onClick={async () => { const r = await refreshTools(); if (r.tools.makemkv.found) await refreshDrives(); }}>Check again</button>
+            <button onClick={async () => { const r = await refreshTools(); if (engineReady(settings, r.tools)) await refreshDrives(); }}>Check again</button>
           </div>
         </section>
       )}
 
-      {section === "movies" && tab === "disc" && report.tools.makemkv.found && !report.trackRule.keepsAll && (
+      {section === "movies" && tab === "disc" && settings.ripEngine !== "freemkv" && report.tools.makemkv.found && !report.trackRule.keepsAll && (
         <section className="banner warn">
           <div>
             <strong>MakeMKV is set to skip some audio or subtitle languages.</strong>
@@ -331,15 +364,25 @@ export function App() {
         </section>
       )}
 
-      {section === "movies" && (tab === "disc" ? (
+      {section === "movies" && (tab === "disc" && batchShown ? (
+        <main>
+          <BatchPanel settings={settings} state={batch} job={job} engineName={engineLabel(settings)} engineOk={engineOk} onClose={() => setBatchMode(false)} onError={setNotice} />
+          <div className="side">
+            <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn={batch?.options.shrink ?? settings.shrinkAfterRip} onPlay={playFile} />
+          </div>
+        </main>
+      ) : tab === "disc" ? (
         <main>
           <section className="card disc">
             <div className="card-head">
-              <h2>1. Disc</h2>
-              <button disabled={!tools!.makemkv.found || busy} onClick={() => refreshDrives()}>Refresh drives</button>
+              <h2>1. Disc <span className="muted small engine-tag">via {engineLabel(settings)}</span></h2>
+              <div className="row">
+                <button disabled={!engineOk || busy} onClick={() => setBatchMode(true)}>Batch…</button>
+                <button disabled={!engineOk || busy} onClick={() => refreshDrives()}>Refresh drives</button>
+              </div>
             </div>
             {drives.length === 0 ? (
-              <p className="muted">{driveError || (tools!.makemkv.found ? "No optical drive found. Plug one in, then press Refresh drives." : "Install MakeMKV first.")}</p>
+              <p className="muted">{driveError || (engineOk ? "No optical drive found. Plug one in, then press Refresh drives." : `Set up ${engineLabel(settings)} first.`)}</p>
             ) : (
               <div className="row">
                 <select value={driveIndex ?? ""} onChange={(e) => { setDriveIndex(Number(e.target.value)); setRead(null); setSelected(null); }} disabled={busy}>
@@ -349,13 +392,14 @@ export function App() {
                     </option>
                   ))}
                 </select>
-                <button className="primary" disabled={!drive || drive.state !== "inserted" || reading || busy} onClick={readDisc}>
+                <button id="read-disc" className="primary" disabled={!drive || (drive.state !== "inserted" && drive.state !== "unknown") || reading || busy} onClick={readDisc}>
                   {reading ? "Reading disc…" : "Read disc"}
                 </button>
               </div>
             )}
             {reading && <p className="muted">Reading the disc can take a minute or two. Spindle hasn't frozen.</p>}
             {read?.error && <p className="error-text">{read.error}</p>}
+            {read && read.disc.problems.length > 0 && !read.error && settings.ripEngine === "freemkv" && read.disc.problems.map((p) => <p key={p} className="warn-text small">⚠ {p}</p>)}
 
             {titles.length > 0 && pick && (
               <>
@@ -427,7 +471,7 @@ export function App() {
               <p className="muted small keep">Always kept: every audio track, every subtitle track and the chapter marks.{settings.shrinkAfterRip && settings.audioMode === "copy" ? " Audio is copied as it is, not re-encoded." : ""}{settings.shrinkAfterRip && settings.audioMode !== "copy" ? " Audio is re-encoded to stereo to save more." : ""}</p>
 
               {!busy || job.kind === "shrink" ? (
-                <button className="go" disabled={!chosen || !tools!.makemkv.found || (settings.shrinkAfterRip && !tools!.handbrake.found) || busy} onClick={startRip}>
+                <button className="go" disabled={!chosen || !engineOk || (settings.shrinkAfterRip && !tools!.handbrake.found) || busy} onClick={startRip}>
                   {job.stage === "done" && job.kind !== "shrink" ? "Rip another copy" : settings.shrinkAfterRip ? "Rip and shrink" : "Rip movie"}
                   {chosen && <small>{formatDuration(chosen.durationSec)} · {settings.shrinkAfterRip && ripEstimate ? `about ${formatBytes(ripEstimate.bytes)}` : formatBytes(chosen.sizeBytes)}</small>}
                 </button>
@@ -538,11 +582,21 @@ export function App() {
             <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn onPlay={playFile} />
           </div>
         </main>
+      ) : tab === "watch" ? (
+        <WatchView settings={settings} nvenc={tools!.handbrake.nvencEncoders} onSettings={setSettings} />
       ) : (
         <main className="single">
           <LibraryView folder={settings.outputDir} onPlay={playFile} onUpscale={upscaleFile} />
         </main>
       ))}
+      {browserSeen && <BrowserView active={section === "browser"} request={browseRequest} />}
+      {prompt && (
+        <div className="modal-bg soft">
+          <div className="modal prompt-modal">
+            <DiscPromptBody info={prompt} onChoose={(c) => { setPrompt(null); void api().chooseDisc(c); }} />
+          </div>
+        </div>
+      )}
       <div className={section === "player" ? "player-wrap" : "player-wrap hidden"}>
         <PlayerView active={section === "player"} request={playRequest} aiRequest={aiRequest} demo={demo} />
       </div>
@@ -565,9 +619,14 @@ export function App() {
           onPatch={patch}
           onSecrets={async () => setSecrets(await api().secretStatus())}
           onTools={async () => setReport(await api().detectTools())}
+          onReport={setReport}
+          onSettings={setSettings}
+          onError={setNotice}
+          platform={platform}
+          focus={optionsFocus}
         />
       )}
-      <footer className="muted small">Spindle {version} · bundled HandBrakeCLI, chdman, VLC engine (no libdvdcss), FFmpeg and Real-ESRGAN (see licences) · includes no decryption code · MakeMKV is a separate program by its author</footer>
+      <footer className="muted small">Spindle {version} · bundled HandBrakeCLI, chdman, VLC engine (no libdvdcss), FFmpeg and Real-ESRGAN (see licences) · includes no decryption code · MakeMKV and freemkv are separate programs you install yourself</footer>
     </div>
   );
 }
@@ -596,7 +655,7 @@ function ShrinkControls({ settings, nvenc, handbrake, disabled, advanced, onAdva
       <p className="muted small">{preset.detail}</p>
       <div className="two">
         <label>Encoder
-          <select value={settings.encoder} disabled={disabled || !handbrake} onChange={(e) => onPatch({ encoder: e.target.value as EncoderId })}>
+          <select value={settings.encoder} disabled={disabled || !handbrake} onChange={(e) => onPatch({ encoder: e.target.value as EncoderId, hwAuto: false })}>
             {ENCODERS.map((enc) => {
               const noNv = enc.needsNvenc && handbrake && !nvenc.includes(enc.id);
               return <option key={enc.id} value={enc.id} disabled={!handbrake || Boolean(noNv)}>{enc.label}{!handbrake ? " (needs HandBrakeCLI)" : noNv ? " (no NVENC found)" : ""}</option>;
@@ -642,7 +701,7 @@ function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, sh
   return (
     <section className={`card progress ${job.stage}`}>
       <div className="card-head">
-        <h2>{job.stage === "done" ? "Done" : job.stage === "failed" ? "Failed" : job.stage === "cancelled" ? "Cancelled" : "Working"}{job.movieName ? `: ${job.movieName}` : ""}</h2>
+        <h2>{job.stage === "done" ? "Done" : job.stage === "failed" ? "Failed" : job.stage === "cancelled" ? "Cancelled" : job.stage === "idle" ? "Log" : "Working"}{job.movieName ? `: ${job.movieName}` : ""}</h2>
         <button onClick={() => setShowLog(!showLog)}>{showLog ? "Hide log" : "Show log"}</button>
       </div>
       {job.kind !== "shrink" && (
@@ -653,10 +712,10 @@ function ProgressCard({ job, settings, showLog, setShowLog, logLines, logRef, sh
         </div>
       )}
       {job.kind === "shrink" && job.queueTotal ? <p className="muted small">File {(job.queueIndex ?? 0) + 1} of {job.queueTotal}</p> : null}
-      <div className="bar"><div style={{ width: `${Math.min(100, job.percent)}%` }} /></div>
+      <div className={`bar ${job.indeterminate ? "indeterminate" : ""}`}><div style={{ width: job.indeterminate ? undefined : `${Math.min(100, job.percent)}%` }} /></div>
       <div className="bar-meta">
-        <span>{job.stageLabel}</span>
-        <span>{Math.round(job.percent)}%{job.fps ? ` · ${Math.round(job.fps)} fps` : ""}{job.eta ? ` · ${job.eta} left` : ""}</span>
+        <span>{job.stageLabel}{job.engine === "freemkv" && job.stage === "ripping" ? " (freemkv)" : ""}</span>
+        <span>{job.indeterminate ? "size unknown" : `${Math.round(job.percent)}%`}{job.fps ? ` · ${Math.round(job.fps)} fps` : ""}{job.eta ? ` · ${job.eta} left` : ""}</span>
       </div>
       {job.error && <p className="error-text">{job.error}</p>}
       {job.warnings.map((w) => <p key={w} className="warn-text">⚠ {w}</p>)}
@@ -735,7 +794,7 @@ function TitleRow({ t, isMain, selected, expanded, reasons, disabled, onSelect, 
 }
 
 
-function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, onTools }: {
+function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, onTools, onReport, onSettings, onError, platform, focus }: {
   settings: Settings;
   tools: NonNullable<ToolReport["tools"]>;
   secrets: SecretStatus | null;
@@ -743,7 +802,15 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
   onPatch: (p: Partial<Settings>) => void;
   onSecrets: () => Promise<void>;
   onTools: () => Promise<void>;
+  onReport: (r: ToolReport) => void;
+  onSettings: (s: Settings) => void;
+  onError: (m: string) => void;
+  platform: string;
+  focus: string | null;
 }) {
+  useEffect(() => {
+    if (focus) window.setTimeout(() => document.getElementById(focus)?.scrollIntoView({ block: "start" }), 30);
+  }, [focus]);
   const [tmdb, setTmdb] = useState("");
   const [igdbId, setIgdbId] = useState("");
   const [igdbSecret, setIgdbSecret] = useState("");
@@ -761,6 +828,12 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
     <div className="modal-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="modal wide">
         <h2>Options</h2>
+        <h3 id="opt-engine">Rip engine</h3>
+        <EngineCard settings={settings} tools={tools} onPatch={onPatch} onReport={onReport} onError={onError} />
+        <h3 id="opt-hardware">Hardware</h3>
+        <HardwarePanel settings={settings} nvenc={tools.handbrake.nvencEncoders} onSettings={onSettings} />
+        <h3 id="opt-background">Background</h3>
+        <BackgroundSettings settings={settings} onPatch={onPatch} platform={platform} />
         <h3>HandBrake</h3>
         <label className="check">
           <input type="checkbox" checked={settings.useBundledHandbrake} onChange={async (e) => { await onPatch({ useBundledHandbrake: e.target.checked }); await onTools(); }} />

@@ -24,6 +24,21 @@ export function defaultSettings(videosDir: string): Settings {
     gamesDir: path.join(videosDir, "Spindle", "Games"),
     compressToChd: true,
     emulatorPaths: {},
+    emuUpscale: {},
+    ripEngine: "makemkv",
+    hwAuto: true,
+    encoderSpeed: "auto",
+    parallelJobs: 1,
+    esrganTile: 0,
+    watchEnabled: true,
+    watchFolders: [],
+    watchStableSec: 30,
+    closeToTray: true,
+    startWithWindows: true,
+    discPrompt: true,
+    notifications: true,
+    batchPattern: "{disc}",
+    batchUnsure: "rip-best",
   };
 }
 
@@ -51,6 +66,15 @@ export function migrateSettings(raw: Record<string, unknown>, defaults: Settings
   if (!(["nvenc_h265", "nvenc_h264", "nvenc_av1", "x265"] as EncoderId[]).includes(merged.encoder)) merged.encoder = "nvenc_h265";
   if (!(["copy", "aac", "opus"] as AudioMode[]).includes(merged.audioMode)) merged.audioMode = "copy";
   if (typeof merged.quality !== "number" || merged.quality < 16 || merged.quality > 36) merged.quality = 24;
+  if (merged.ripEngine !== "freemkv") merged.ripEngine = "makemkv";
+  if (!["auto", "slow", "medium", "fast"].includes(merged.encoderSpeed)) merged.encoderSpeed = "auto";
+  merged.parallelJobs = Math.max(1, Math.min(4, Math.round(Number(merged.parallelJobs) || 1)));
+  merged.esrganTile = Math.max(0, Math.min(1024, Math.round(Number(merged.esrganTile) || 0)));
+  merged.watchStableSec = Math.max(5, Math.min(3600, Math.round(Number(merged.watchStableSec) || 30)));
+  if (!Array.isArray(merged.watchFolders)) merged.watchFolders = [];
+  merged.watchFolders = merged.watchFolders.filter((w) => w && typeof w.path === "string" && typeof w.id === "string").map((w) => ({ ...w, deleteOriginal: w.deleteOriginal === true }));
+  if (merged.batchUnsure !== "skip") merged.batchUnsure = "rip-best";
+  if (typeof merged.batchPattern !== "string" || !merged.batchPattern.trim()) merged.batchPattern = "{disc}";
   return merged;
 }
 
@@ -58,7 +82,10 @@ export const SETTINGS_KEYS: (keyof Settings)[] = [
   "outputDir", "ejectWhenDone", "minLengthSec", "acknowledgedNotice",
   "shrinkAfterRip", "keepLossless", "sizePreset", "encoder", "quality",
   "targetSizeGb", "audioMode", "shrinkOutputDir", "deleteOriginal",
-  "useBundledHandbrake", "movieDetails", "plexFolders", "gamesDir", "compressToChd", "emulatorPaths",
+  "useBundledHandbrake", "movieDetails", "plexFolders", "gamesDir", "compressToChd", "emulatorPaths", "emuUpscale",
+  "ripEngine", "freemkvPath", "hwAuto", "encoderSpeed", "parallelJobs", "esrganTile",
+  "watchEnabled", "watchFolders", "watchStableSec", "closeToTray", "startWithWindows", "discPrompt", "notifications",
+  "batchPattern", "batchUnsure",
 ];
 
 export class SettingsStore {

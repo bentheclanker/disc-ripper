@@ -21,6 +21,15 @@ export function AiUpscalePanel({ path, title, onClose, onPlay }: { path: string;
 
   useEffect(() => api().onAiState(setJob), []);
 
+  // Hardware auto-tune picks the default encoder (AV1 NVENC on RTX 40/50, else HEVC/H.264 NVENC, else SVT-AV1).
+  useEffect(() => {
+    void api().getSettings().then(async (s) => {
+      if (!s.hwAuto) return;
+      const hw = await api().hardware();
+      setO((cur) => ({ ...cur, encoder: hw.tune.aiEncoder }));
+    });
+  }, []);
+
   const est = useMemo(() => (src ? estimateAi(src, o) : null), [src, o]);
   const plan = useMemo(() => (src ? planUpscale(src, o) : null), [src, o]);
   const running = job && ["probing", "upscaling", "muxing"].includes(job.stage);
