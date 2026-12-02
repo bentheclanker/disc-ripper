@@ -279,6 +279,9 @@ describe("settings migration from v0.1", () => {
     expect(defaults.sizePreset).toBe("balanced");
     expect(defaults.deleteOriginal).toBe(false);
     expect(defaults.audioMode).toBe("copy");
+    expect(defaults.useBundledHandbrake).toBe(true);
+    expect(defaults.movieDetails).toBe(false);
+    expect(defaults.compressToChd).toBe(true);
   });
 });
 
@@ -306,5 +309,27 @@ describe("line splitter", () => {
     s.push("d\ne");
     s.flush();
     expect(got).toEqual(["a", "b", "cd", "e"]);
+  });
+});
+
+describe("Plex folder layout", () => {
+  it("saves a shrink as Title (Year)/Title (Year).mkv and copies poster.jpg", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Movie.mkv");
+    const poster = path.join(srcDir, "art.jpg");
+    fs.writeFileSync(poster, "JPEGDATA");
+    const destRoot = path.join(out, "movies");
+    fs.mkdirSync(destRoot);
+    const end = await runQ(shrinkReq([
+      info(src, { movieTitle: "The Last Lighthouse", movieYear: 2004, posterFile: poster, usePlexLayout: true }),
+    ], { outputDir: destRoot })).h.done;
+    expect(end.stage).toBe("done");
+    const mkv = path.join(destRoot, "The Last Lighthouse (2004)", "The Last Lighthouse (2004).mkv");
+    const art = path.join(destRoot, "The Last Lighthouse (2004)", "poster.jpg");
+    expect(end.outputs).toContain(mkv);
+    expect(end.outputs).toContain(art);
+    expect(fs.existsSync(mkv)).toBe(true);
+    expect(fs.readFileSync(art, "utf8")).toBe("JPEGDATA");
+    fs.rmSync(srcDir, { recursive: true, force: true });
   });
 });

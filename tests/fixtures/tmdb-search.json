@@ -1,0 +1,31 @@
+{
+  "page": 1,
+  "results": [
+    {
+      "id": 424,
+      "title": "The Last Lighthouse",
+      "original_title": "The Last Lighthouse",
+      "overview": "A keeper holds the light on a vanishing shore.",
+      "poster_path": "/lighthouse.jpg",
+      "release_date": "2004-09-12",
+      "popularity": 42.1,
+      "vote_average": 7.8
+    },
+    {
+      "id": 425,
+      "title": "The Last Lighthouse",
+      "overview": "A 1991 short with the same name.",
+      "poster_path": "/short.jpg",
+      "release_date": "1991-02-01",
+      "popularity": 3.2
+    },
+    {
+      "id": 900,
+      "title": "Lighthouse Keepers",
+      "overview": "Unrelated film.",
+      "poster_path": null,
+      "release_date": "2004-01-01",
+      "popularity": 11
+    }
+  ]
+}

@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { handbrakeArgs, isNvencEncoder, parseHandbrakeProgress, parseScanCounts, parseScanDetails } from "../shared/handbrake";
 import { applyProgressLine, ripArgs, summariseRip, type MkvProgress } from "../shared/makemkv";
-import { safeFileName, uniqueName } from "../shared/naming";
+import { movieDestination, safeFileName, uniqueName } from "../shared/naming";
 import { percentSaved } from "../shared/size";
 import type { EncodeOptions, JobState, MkvInfo, QueueItemState, TitleInfo } from "../shared/types";
 import { runCollect, runStreaming, type RunHandle } from "./run";
@@ -18,6 +18,11 @@ export interface JobRequest {
   keepLossless: boolean;
   encode?: EncodeOptions;
   minLengthSec: number;
+  /** Save as Title (Year)/Title (Year).mkv and poster.jpg when details are applied. */
+  plexLayout?: boolean;
+  movieTitle?: string;
+  movieYear?: number;
+  posterFile?: string;
 }
 
 export interface ShrinkQueueRequest {
@@ -86,6 +91,52 @@ function dirExistsOrCreate(dir: string) {
 function uniquePath(dir: string, base: string): string {
   const exists = (n: string) => fs.existsSync(path.join(dir, n));
   return path.join(dir, uniqueName(base, ".mkv", exists));
+}
+
+export function copyIfPresent(from: string | undefined, to: string | undefined, log?: (s: string) => void): boolean {
+  if (!from || !to) return false;
+  try {
+    if (!fs.existsSync(from)) return false;
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(from, to);
+    return true;
+  } catch (err) {
+    log?.(`Couldn't save the poster: ${err instanceof Error ? err.message : err}`);
+    return false;
+  }
+}
+
+/** Layout for a rip (or a shrink that has movie details). Plex folders never overwrite an existing MKV. */
+export function resolveMovieOutput(opts: {
+  outputDir: string;
+  movieName: string;
+  plexLayout?: boolean;
+  movieTitle?: string;
+  movieYear?: number;
+}): { dir: string; dest: string; posterDest?: string; displayName: string } {
+  const title = (opts.movieTitle || opts.movieName).trim();
+  if (opts.plexLayout && title) {
+    const d = movieDestination(opts.outputDir, title, opts.movieYear, (p) => fs.existsSync(p), path.join);
+    fs.mkdirSync(d.folder, { recursive: true });
+    return { dir: d.folder, dest: d.mkvPath, posterDest: d.posterPath, displayName: d.displayName };
+  }
+  const dir = dirExistsOrCreate(opts.outputDir);
+  const dest = uniquePath(dir, safeFileName(opts.movieName));
+  return { dir, dest, displayName: path.basename(dest, ".mkv") };
+}
+
+export function shrinkDestination(info: MkvInfo, outputDir?: string): { dir: string; dest: string; posterDest?: string } {
+  if (info.usePlexLayout && (info.movieTitle || info.name)) {
+    const root = outputDir || path.dirname(info.path);
+    return resolveMovieOutput({
+      outputDir: root,
+      movieName: path.basename(info.name, path.extname(info.name)),
+      plexLayout: true,
+      movieTitle: info.movieTitle,
+      movieYear: info.movieYear,
+    });
+  }
+  return shrinkOutputName(info.path, outputDir);
 }
 
 export function shrinkOutputName(sourcePath: string, outputDir?: string): { dir: string; dest: string } {
@@ -209,18 +260,24 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
       }
 
       push({ stage: "finishing", stageLabel: "Finishing up", percent: 96, stagePercent: 100, fps: undefined, eta: undefined });
-      const base = safeFileName(req.movieName);
-      const exists = (n: string) => fs.existsSync(path.join(req.outputDir, n));
-      const finalName = uniqueName(base, ".mkv", exists);
-      const finalPath = path.join(req.outputDir, finalName);
+      const laid = resolveMovieOutput({
+        outputDir: req.outputDir,
+        movieName: req.movieName,
+        plexLayout: req.plexLayout,
+        movieTitle: req.movieTitle,
+        movieYear: req.movieYear,
+      });
+      const finalPath = laid.dest;
       const outputs: string[] = [];
       if (shrink && req.keepLossless) {
-        const origName = uniqueName(`${base} (original)`, ".mkv", exists);
-        moveFile(ripped, path.join(req.outputDir, origName));
-        outputs.push(path.join(req.outputDir, origName));
+        const origName = uniqueName(`${safeFileName(laid.displayName)} (original)`, ".mkv", (n) => fs.existsSync(path.join(laid.dir, n)));
+        const origPath = path.join(laid.dir, origName);
+        moveFile(ripped, origPath);
+        outputs.push(origPath);
       }
       moveFile(finalSource, finalPath);
       outputs.unshift(finalPath);
+      if (copyIfPresent(req.posterFile, laid.posterDest, hooks.onLog) && laid.posterDest) outputs.push(laid.posterDest);
       const outputBytes = fs.statSync(finalPath).size;
 
       if (req.handbrakePath) {
@@ -330,7 +387,7 @@ export function startShrinkQueue(req: ShrinkQueueRequest, hooks: JobHooks): JobH
           continue;
         }
 
-        const { dir, dest } = shrinkOutputName(info.path, req.outputDir || undefined);
+        const { dir, dest, posterDest } = shrinkDestination(info, req.outputDir || undefined);
         const free = freeBytes(dir);
         const need = Math.max(item.sourceBytes * 0.3, 50_000_000);
         if (free !== undefined && free < need) {
@@ -381,6 +438,7 @@ export function startShrinkQueue(req: ShrinkQueueRequest, hooks: JobHooks): JobH
         item.outputBytes = outputBytes;
         item.savedPercent = percentSaved(item.sourceBytes, outputBytes);
         state.outputs.push(dest);
+        if (copyIfPresent(info.posterFile, posterDest, hooks.onLog) && posterDest) state.outputs.push(posterDest);
 
         const extra = await checkTracks(
           req.handbrakePath,

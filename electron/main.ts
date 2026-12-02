@@ -1,17 +1,26 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AppInfo, DiscRead, StartJobArgs, StartShrinkArgs, ToolReport } from "../shared/api";
+import type { AppInfo, BrowseKind, DiscRead, DownloadKind, GameStartArgs, SecretStatus, StartJobArgs, StartShrinkArgs, ToolReport } from "../shared/api";
 import { pickMainTitle } from "../shared/mainTitle";
 import { discInfoArgs, driveListArgs, parseDiscInfo, parseDrives, readSelectionRule, ruleKeepsAllTracks, withKeepAllRule } from "../shared/makemkv";
 import { encoderAvailable, optionsFromSettings } from "../shared/size";
 import type { DiscInfo, DriveInfo, JobState, MkvInfo, Settings, ToolStatus } from "../shared/types";
-import { DEMO_LOG, DEMO_MKVS, demoDisc, demoDrives, demoJobSteps, demoShrinkJob, demoTools, type DemoScenario } from "./demo";
+import { DEMO_GAMES, DEMO_LOG, DEMO_MKVS, DEMO_MOVIE, demoDisc, demoDrives, demoJobSteps, demoShrinkJob, demoTools, type DemoScenario } from "./demo";
 import { ejectDisc } from "./eject";
 import { initialState, scanMkvFile, startJob, startShrinkQueue, type JobHandle } from "./job";
-import { runStreaming } from "./run";
+import { runCollect, runStreaming } from "./run";
 import { defaultSettings, SETTINGS_KEYS, SettingsStore } from "./settings";
-import { detectTools, HANDBRAKE_DOWNLOAD_URL, MAKEMKV_DOWNLOAD_URL, makemkvSettingsPath, NVIDIA_DRIVER_URL, readMakemkvSettings, writeMakemkvSettings } from "./tools";
+import { bundledExe, detectTools, DOLPHIN_DOWNLOAD_URL, findEmulator, HANDBRAKE_DOWNLOAD_URL, IGDB_DEV_URL, MAKEMKV_DOWNLOAD_URL, makemkvSettingsPath, NVIDIA_DRIVER_URL, readMakemkvSettings, SCREENSCRAPER_URL, TMDB_API_URL, writeMakemkvSettings } from "./tools";
+import { startGameJob, initialGameState, type GameJobState } from "./gameJob";
+import { GameLibrary } from "./library";
+import { asDataUrl, downloadFile, igdbSearch, tmdbLoad, tmdbSearch } from "./media";
+import { SecretStore, type SecretId } from "./secrets";
+import { EMULATORS, emulatorsFor, platformById, type GamePlatform } from "../shared/games";
+import { parseDat } from "../shared/dat";
+import { parseWindowsOptical } from "../shared/optical";
+import { withRuntimeMatch } from "../shared/movieMeta";
 
 const argv = process.argv;
 const argVal = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
@@ -32,6 +41,12 @@ let lastDrives: DriveInfo[] = [];
 let lastRead: DiscInfo | null = null;
 let lastReadDrive = -1;
 const allowedReveal = new Set<string>();
+let secrets: SecretStore;
+let library: GameLibrary;
+let gameHandle: { done: Promise<GameJobState>; cancel: () => void } | null = null;
+let gameState: GameJobState = initialGameState();
+const importedDats: { file: string; name: string; version?: string; games: number; xml: string }[] = [];
+
 
 const rootDir = () => (app.isPackaged ? path.dirname(app.getPath("exe")) : path.resolve(__dirname, ".."));
 
@@ -47,7 +62,8 @@ function allowReveal(p: string) {
 
 function canReveal(p: string): boolean {
   const t = path.resolve(p);
-  const dirs = [store.get().outputDir, store.get().shrinkOutputDir].filter(Boolean) as string[];
+  const st = store.get();
+  const dirs = [st.outputDir, st.shrinkOutputDir, st.gamesDir, app.getPath("userData")].filter(Boolean) as string[];
   for (const d of dirs) {
     const r = path.resolve(d);
     if (t === r || t.startsWith(r + path.sep)) return true;
@@ -67,7 +83,15 @@ async function toolReport(): Promise<ToolReport> {
     return { tools: demoTools(DEMO_SCENARIO!), trackRule: { keepsAll: true, file: "C:\\Users\\Ben\\.MakeMKV\\settings.conf" } };
   }
   const s = store.get();
-  tools = await detectTools({ makemkvPath: s.makemkvPath, handbrakePath: s.handbrakePath });
+  const bundle = { isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, appRoot: path.resolve(__dirname, "..") };
+  tools = await detectTools({
+    makemkvPath: s.makemkvPath,
+    handbrakePath: s.useBundledHandbrake === false ? s.handbrakePath : s.handbrakePath,
+    useBundledHandbrake: s.useBundledHandbrake !== false,
+    bundledHandbrake: bundledExe("handbrake", bundle),
+    bundledChdman: bundledExe("chdman", bundle),
+    dolphinToolPath: s.emulatorPaths?.dolphinTool,
+  });
   return { tools, trackRule: trackRule() };
 }
 
@@ -128,7 +152,7 @@ function setJobState(s: JobState) {
 }
 
 function jobBusy(): boolean {
-  return Boolean(job && !["done", "failed", "cancelled", "idle"].includes(jobState.stage));
+  return Boolean(job && !["done", "failed", "cancelled", "idle"].includes(jobState.stage)) || gameBusy();
 }
 
 function runDemoRip(name: string) {
@@ -147,7 +171,20 @@ function runDemoShrink() {
 app.whenReady().then(async () => {
   Menu.setApplicationMenu(null);
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"), defaultSettings(app.getPath("videos")));
-  if (DEMO) store.set({ acknowledgedNotice: argVal("notice") !== "show", outputDir: "C:\\Users\\Ben\\Videos\\Spindle" });
+  secrets = new SecretStore(path.join(app.getPath("userData"), "secrets.json"), safeStorage);
+  library = new GameLibrary(path.join(app.getPath("userData"), "games.json"));
+  loadImportedDats();
+  if (DEMO) {
+    const demoPatch: Partial<import("../shared/types").Settings> = {
+      acknowledgedNotice: argVal("notice") !== "show",
+      outputDir: "C:\\Users\\Ben\\Videos\\Spindle",
+      gamesDir: "C:\\Users\\Ben\\Videos\\Spindle\\Games",
+      movieDetails: DEMO_SCENARIO === "movie-details" || argVal("notice") === "show" ? DEMO_SCENARIO === "movie-details" : false,
+    };
+    if (DEMO_SCENARIO === "movie-details") demoPatch.movieDetails = true;
+    store.set(demoPatch);
+    if (!library.list().length) for (const g of DEMO_GAMES) library.upsert(g);
+  }
 
   ipcMain.handle("app:info", (): AppInfo => ({ version: app.getVersion(), demo: DEMO, demoScenario: DEMO_SCENARIO, platform: process.platform, settingsFile: makemkvSettingsPath() }));
   ipcMain.handle("tools:detect", toolReport);
@@ -160,9 +197,15 @@ app.whenReady().then(async () => {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle("tools:browse", async (_e, kind: "makemkv" | "handbrake") => {
+  ipcMain.handle("tools:browse", async (_e, kind: BrowseKind) => {
+    const titles: Record<string, string> = {
+      makemkv: "Find makemkvcon64.exe",
+      handbrake: "Find HandBrakeCLI.exe",
+      chdman: "Find chdman.exe",
+      dolphinTool: "Find DolphinTool.exe",
+    };
     const r = await dialog.showOpenDialog(win!, {
-      title: kind === "makemkv" ? "Find makemkvcon64.exe" : "Find HandBrakeCLI.exe",
+      title: titles[kind] || `Find ${kind}`,
       properties: ["openFile"],
       filters: process.platform === "win32" ? [{ name: "Program", extensions: ["exe"] }] : [],
     });
@@ -171,11 +214,23 @@ app.whenReady().then(async () => {
     const base = path.basename(file).toLowerCase();
     if (kind === "makemkv" && !base.startsWith("makemkvcon")) throw new Error("That isn't makemkvcon. Look for makemkvcon64.exe in the MakeMKV folder.");
     if (kind === "handbrake" && !base.startsWith("handbrakecli")) throw new Error("That isn't HandBrakeCLI. The HandBrake app alone doesn't include it; download the CLI from handbrake.fr.");
-    store.set(kind === "makemkv" ? { makemkvPath: file } : { handbrakePath: file });
+    if (kind === "makemkv") store.set({ makemkvPath: file });
+    else if (kind === "handbrake") store.set({ handbrakePath: file, useBundledHandbrake: false });
+    else if (kind === "dolphinTool") store.set({ emulatorPaths: { ...store.get().emulatorPaths, dolphinTool: file } });
+    else store.set({ emulatorPaths: { ...store.get().emulatorPaths, [kind]: file } });
     return toolReport();
   });
-  ipcMain.handle("tools:download", (_e, kind: string) => {
-    const url = kind === "makemkv" ? MAKEMKV_DOWNLOAD_URL : kind === "handbrake" ? HANDBRAKE_DOWNLOAD_URL : kind === "nvidia" ? NVIDIA_DRIVER_URL : null;
+  ipcMain.handle("tools:download", (_e, kind: DownloadKind) => {
+    const emu = EMULATORS.find((e) => e.id === kind);
+    const url =
+      kind === "makemkv" ? MAKEMKV_DOWNLOAD_URL
+      : kind === "handbrake" ? HANDBRAKE_DOWNLOAD_URL
+      : kind === "nvidia" ? NVIDIA_DRIVER_URL
+      : kind === "dolphin" ? DOLPHIN_DOWNLOAD_URL
+      : kind === "tmdb" ? TMDB_API_URL
+      : kind === "igdb" ? IGDB_DEV_URL
+      : kind === "screenscraper" ? SCREENSCRAPER_URL
+      : emu?.officialUrl;
     if (url) return shell.openExternal(url);
   });
 
@@ -276,6 +331,10 @@ app.whenReady().then(async () => {
           ? optionsFromSettings(s, { durationSec: title.durationSec, audioTracks, deinterlace: true })
           : undefined,
         minLengthSec: s.minLengthSec,
+        plexLayout: Boolean(a.usePlexLayout ?? (s.plexFolders && (a.movieTitle || s.movieDetails))),
+        movieTitle: a.movieTitle,
+        movieYear: a.movieYear,
+        posterFile: await resolvePoster(a.posterFile, a.posterUrl),
       },
       { onState: setJobState, onLog: (l) => send("job:log", l) },
     );
@@ -310,6 +369,13 @@ app.whenReady().then(async () => {
     for (const p of paths) {
       const info = await scanMkvFile(tools.handbrake.path, p);
       if (info.error && !info.sizeBytes) return { ok: false, error: `${path.basename(p)}: ${info.error}` };
+      const meta = a.movies?.[p];
+      if (meta) {
+        info.movieTitle = meta.movieTitle;
+        info.movieYear = meta.movieYear;
+        info.usePlexLayout = meta.usePlexLayout ?? s.plexFolders;
+        info.posterFile = await resolvePoster(meta.posterFile, meta.posterUrl);
+      }
       allowReveal(p);
       items.push(info);
     }
@@ -329,7 +395,7 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  ipcMain.handle("job:cancel", () => job?.cancel());
+  ipcMain.handle("job:cancel", () => { job?.cancel(); gameHandle?.cancel(); });
   ipcMain.handle("job:reveal", (_e, p: string) => {
     if (typeof p !== "string" || !canReveal(p)) return;
     shell.showItemInFolder(path.resolve(p));
@@ -337,6 +403,165 @@ app.whenReady().then(async () => {
   ipcMain.handle("disc:eject", (_e, driveIndex: number) => {
     const device = lastDrives.find((d) => d.index === driveIndex)?.device;
     return DEMO ? true : device ? ejectDisc(device) : false;
+  });
+
+
+  ipcMain.handle("secrets:status", (): SecretStatus => ({ available: DEMO ? true : secrets.available, keys: DEMO ? { tmdb: true, igdbClientId: false, igdbClientSecret: false, screenscraperUser: false, screenscraperPassword: false } : secrets.status() }));
+  ipcMain.handle("secrets:set", (_e, id: SecretId, value: string) => {
+    if (DEMO) return { ok: true };
+    return secrets.set(id, String(value || ""));
+  });
+  ipcMain.handle("meta:searchMovies", async (_e, query: string, year?: number, durationSec?: number) => {
+    try {
+      if (DEMO) return { hits: [DEMO_MOVIE, { id: 425, title: "The Last Lighthouse", year: 1991, overview: "A 1991 short with the same name." }] };
+      const key = secrets.get("tmdb");
+      if (!key) return { hits: [], error: "Add a free TMDb API key in Options to look up movie details." };
+      return { hits: await tmdbSearch(key, String(query || ""), year, durationSec) };
+    } catch (err) {
+      return { hits: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle("meta:loadMovie", async (_e, id: number, durationSec?: number) => {
+    try {
+      if (DEMO) {
+        const movie = id === 425 ? { ...DEMO_MOVIE, id: 425, year: 1991, runtimeMin: 24, runtimeMatch: "no" as const, posterUrl: undefined } : withRuntimeMatch(DEMO_MOVIE, durationSec);
+        return { movie, posterFile: undefined };
+      }
+      const key = secrets.get("tmdb");
+      if (!key) return { error: "Add a free TMDb API key in Options." };
+      const movie = await tmdbLoad(key, Number(id), durationSec);
+      let posterFile: string | undefined;
+      if (movie?.posterUrl) {
+        try { posterFile = await resolvePoster(undefined, movie.posterUrl); } catch { /* optional */ }
+      }
+      return { movie: movie ?? undefined, posterFile };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle("meta:posterData", (_e, file: string) => (typeof file === "string" && canReveal(file) ? asDataUrl(file) : null));
+  ipcMain.handle("meta:searchGames", async (_e, query: string, _platform?: GamePlatform) => {
+    try {
+      if (DEMO) return { hits: [{ id: "99", source: "igdb" as const, title: query || "Steel Harbor", year: 1999, overview: "A rain-soaked port city on the edge of collapse.", posterUrl: undefined }] };
+      const id = secrets.get("igdbClientId");
+      const sec = secrets.get("igdbClientSecret");
+      if (!id || !sec) return { hits: [], error: "Add a free IGDB (Twitch) client ID and secret in Options, or enter the title by hand. ScreenScraper developer credentials are not bundled." };
+      return { hits: await igdbSearch(id, sec, String(query || "")) };
+    } catch (err) {
+      return { hits: [], error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle("games:list", () => (DEMO && !library.list().length ? DEMO_GAMES : library.list()));
+  ipcMain.handle("games:remove", (_e, id: string) => library.remove(String(id)));
+  ipcMain.handle("games:update", (_e, id: string, patch: Record<string, unknown>) => {
+    const cur = library.get(String(id));
+    if (!cur) return null;
+    const next = { ...cur, ...pickGamePatch(patch) };
+    return library.upsert(next);
+  });
+  ipcMain.handle("games:listDats", () => importedDats.map(({ xml, ...rest }) => rest));
+  ipcMain.handle("games:importDat", async () => {
+    if (DEMO) {
+      importedDats.unshift({ file: "C:\\Users\\Ben\\Documents\\Sony - PlayStation.dat", name: "Sony - PlayStation", version: "2024-01-01", games: 2, xml: "" });
+      return { ok: true, name: "Sony - PlayStation", version: "2024-01-01", games: 2 };
+    }
+    const r = await dialog.showOpenDialog(win!, {
+      title: "Import a Redump DAT file",
+      properties: ["openFile"],
+      filters: [{ name: "DAT / XML", extensions: ["dat", "xml"] }],
+    });
+    if (r.canceled || !r.filePaths[0]) return { ok: false, error: "No file was chosen." };
+    try {
+      const xml = fs.readFileSync(r.filePaths[0], "utf8");
+      const dat = parseDat(xml);
+      const dir = path.join(app.getPath("userData"), "dats");
+      fs.mkdirSync(dir, { recursive: true });
+      const dest = path.join(dir, path.basename(r.filePaths[0]));
+      fs.copyFileSync(r.filePaths[0], dest);
+      importedDats.unshift({ file: dest, name: dat.name || path.basename(dest), version: dat.version, games: dat.games.length, xml });
+      return { ok: true, name: dat.name, version: dat.version, games: dat.games.length };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  ipcMain.handle("games:optical", async () => {
+    if (DEMO) return { drives: [{ id: "E", letter: "E", path: "E:\\", name: "E: STEEL_HARBOR", media: "CD-ROM" }] };
+    if (process.platform !== "win32") {
+      return { drives: [], error: "Listing a PC optical drive is available in the Windows build. Here, import a dumped image instead." };
+    }
+    const r = await runCollect(
+      "powershell.exe",
+      ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_CDROMDrive | Select-Object Drive,Caption,VolumeName,MediaType | ConvertTo-Json -Compress"],
+      20000,
+    );
+    const drives = parseWindowsOptical(r.stdout || r.stderr);
+    return { drives, error: drives.length ? undefined : "No optical drive was found." };
+  });
+  ipcMain.handle("games:pick", async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: "Choose a game dump (ISO, CUE/BIN, RVZ, folder…)",
+      properties: ["openFile", "openDirectory", "multiSelections"],
+      filters: [{ name: "Disc images", extensions: ["iso", "cue", "bin", "img", "chd", "rvz", "gcm", "wbfs", "xiso"] }, { name: "All files", extensions: ["*"] }],
+    });
+    if (r.canceled) return null;
+    for (const f of r.filePaths) allowReveal(f);
+    return r.filePaths;
+  });
+  ipcMain.handle("games:emulators", () => listEmulators());
+  ipcMain.handle("games:start", async (_e, a: GameStartArgs) => {
+    if (jobBusy() || gameBusy()) return { ok: false, error: "A job is already running." };
+    if (DEMO) {
+      gameState = { stage: "done", percent: 100, stageLabel: "Done", title: a.name, outputs: [], warnings: [], entry: { ...DEMO_GAMES[0], title: a.name || DEMO_GAMES[0].title, platform: a.platform, source: a.mode === "import" ? "import" : "rip" } };
+      if (gameState.entry) library.upsert(gameState.entry);
+      send("game:state", gameState);
+      return { ok: true };
+    }
+    if (!a?.source || !a.platform) return { ok: false, error: "Pick a platform and a disc or file." };
+    const plat = platformById(a.platform);
+    if (a.mode !== "import" && plat.importOnly) return { ok: false, error: plat.importNote || "This platform can only be imported." };
+    const s = store.get();
+    if (!tools) await toolReport();
+    const dat = importedDats[0];
+    gameHandle = startGameJob({
+      platform: a.platform,
+      name: String(a.name || "Game").slice(0, 150),
+      source: String(a.source),
+      outputDir: s.gamesDir,
+      mode: a.mode,
+      inPlace: a.inPlace,
+      compressToChd: a.compressToChd ?? s.compressToChd,
+      chdmanPath: tools?.chdman.path,
+      convertRvz: a.convertRvz,
+      dolphinToolPath: tools?.dolphinTool.path || s.emulatorPaths?.dolphinTool,
+      datXml: dat?.xml,
+      datName: dat?.name,
+      year: a.year,
+      overview: a.overview,
+      posterFile: await resolvePoster(a.posterFile, a.posterUrl),
+    }, {
+      onState: (st) => { gameState = st; send("game:state", st); },
+      onLog: (l) => send("job:log", l),
+    });
+    void gameHandle.done.then((end) => {
+      if (end.entry) library.upsert(end.entry);
+      for (const o of end.outputs) allowReveal(o);
+    });
+    return { ok: true };
+  });
+  ipcMain.handle("games:cancel", () => gameHandle?.cancel());
+  ipcMain.handle("games:launch", async (_e, id: string, emulatorId?: string) => {
+    const entry = library.get(String(id)) || (DEMO ? DEMO_GAMES.find((g) => g.id === id) : undefined);
+    if (!entry) return { ok: false, error: "That game is not in the library." };
+    if (DEMO) return { ok: true };
+    const emuList = emulatorsFor(entry.platform);
+    const wanted = emulatorId ? emuList.find((e) => e.id === emulatorId) : emuList[0];
+    if (!wanted) return { ok: false, error: "Spindle doesn't launch an emulator for this platform." };
+    const exe = findEmulator(wanted, store.get().emulatorPaths?.[wanted.id]);
+    if (!exe) return { ok: false, error: `${wanted.label} isn't installed. Download it from the official site and optionally set its path in Options. BIOS files are not bundled.` };
+    if (!fs.existsSync(entry.path)) return { ok: false, error: "The dumped image is missing." };
+    const child = spawn(exe, [entry.path], { detached: true, stdio: "ignore" });
+    child.unref();
+    return { ok: true };
   });
 
   createWindow();
@@ -381,3 +606,47 @@ async function runAutomation(file: string) {
   log("automation done");
   app.exit(0);
 }
+
+
+function gameBusy(): boolean {
+  return Boolean(gameHandle && !["done", "failed", "cancelled", "idle"].includes(gameState.stage));
+}
+
+function loadImportedDats() {
+  const dir = path.join(app.getPath("userData"), "dats");
+  try {
+    for (const name of fs.readdirSync(dir)) {
+      if (!/\.(dat|xml)$/i.test(name)) continue;
+      const file = path.join(dir, name);
+      const xml = fs.readFileSync(file, "utf8");
+      const dat = parseDat(xml);
+      importedDats.push({ file, name: dat.name || name, version: dat.version, games: dat.games.length, xml });
+    }
+  } catch { /* first run */ }
+}
+
+async function resolvePoster(file?: string, url?: string): Promise<string | undefined> {
+  if (file && fs.existsSync(file)) { allowReveal(file); return file; }
+  if (!url || !/^https?:\/\//i.test(url)) return undefined;
+  const dest = path.join(app.getPath("userData"), "posters", `${Date.now()}-${Math.random().toString(36).slice(2, 6)}.jpg`);
+  const saved = await downloadFile(url, dest);
+  allowReveal(saved);
+  return saved;
+}
+
+function listEmulators() {
+  const paths = store.get().emulatorPaths || {};
+  return EMULATORS.map((e) => {
+    const pth = findEmulator(e, paths[e.id]);
+    return { id: e.id, label: e.label, officialUrl: e.officialUrl, found: Boolean(pth), path: pth };
+  });
+}
+
+function pickGamePatch(patch: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const k of ["title", "year", "overview", "posterPath", "platform"] as const) {
+    if (k in patch) out[k] = patch[k];
+  }
+  return out;
+}
+

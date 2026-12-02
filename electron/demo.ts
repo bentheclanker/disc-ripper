@@ -5,24 +5,47 @@ import { pickMainTitle } from "../shared/mainTitle";
 import type { DiscRead } from "../shared/api";
 import type { DriveInfo, JobState, MkvInfo, ToolStatus } from "../shared/types";
 import { initialState } from "./job";
+import type { GameEntry } from "../shared/games";
+import type { MovieDetails } from "../shared/movieMeta";
 
 /** Demo mode: fake tools, a fake disc and a simulated job so the UI can be shown without a drive. */
-export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done";
+export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done" | "movie-details" | "games" | "games-rip" | "games-import";
 
 const fx = (root: string, n: string) => fs.readFileSync(path.join(root, "tests", "fixtures", n), "utf8");
 
 export function demoTools(s: DemoScenario): ToolStatus {
-  if (s === "missing") return { makemkv: { found: false }, handbrake: { found: false, nvencEncoders: [] }, gpu: { name: "NVIDIA GeForce RTX 5060", nvidia: true }, platform: "win32" };
+  const chdman = { found: true, path: "C:\\Program Files\\Spindle\\resources\\chdman\\chdman.exe", version: "0.289", source: "bundled" as const };
+  const dolphinTool = { found: false as const };
+  const bundledHb = {
+    found: true,
+    path: "C:\\Program Files\\Spindle\\resources\\handbrake\\HandBrakeCLI.exe",
+    version: "1.11.2",
+    nvencEncoders: ["nvenc_av1", "nvenc_h264", "nvenc_h265"],
+    source: "bundled" as const,
+  };
+  if (s === "missing")
+    return {
+      makemkv: { found: false },
+      handbrake: bundledHb,
+      chdman,
+      dolphinTool,
+      gpu: { name: "NVIDIA GeForce RTX 5060", nvidia: true },
+      platform: "win32",
+    };
   if (s === "nogpu")
     return {
       makemkv: { found: true, path: "C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe", version: "1.17.8" },
-      handbrake: { found: true, path: "C:\\Program Files\\HandBrake\\HandBrakeCLI.exe", version: "1.9.2", nvencEncoders: [] },
+      handbrake: { ...bundledHb, nvencEncoders: [] },
+      chdman,
+      dolphinTool,
       gpu: { name: "Intel(R) UHD Graphics", nvidia: false },
       platform: "win32",
     };
   return {
     makemkv: { found: true, path: "C:\\Program Files (x86)\\MakeMKV\\makemkvcon64.exe", version: "1.17.8" },
-    handbrake: { found: true, path: "C:\\Program Files\\HandBrake\\HandBrakeCLI.exe", version: "1.9.2", nvencEncoders: ["nvenc_av1", "nvenc_h264", "nvenc_h265"] },
+    handbrake: bundledHb,
+    chdman,
+    dolphinTool,
     gpu: { name: "NVIDIA GeForce RTX 5060", nvidia: true },
     platform: "win32",
   };
@@ -156,4 +179,56 @@ export const DEMO_LOG = [
   "PRGV:8192,8192,65536",
   "PRGV:24576,24576,65536",
   "Encoding: task 1 of 1, 61.40 % (412.60 fps, avg 398.10 fps, ETA 00h03m20s)",
+];
+
+export const DEMO_MOVIE: MovieDetails = {
+  id: 424,
+  title: "The Last Lighthouse",
+  year: 2004,
+  overview: "A keeper holds the light on a vanishing shore.",
+  posterPath: "/lighthouse.jpg",
+  posterUrl: "https://image.tmdb.org/t/p/w500/lighthouse.jpg",
+  runtimeMin: 113,
+  imdbId: "tt1234567",
+  runtimeMatch: "yes",
+};
+
+export const DEMO_GAMES: GameEntry[] = [
+  {
+    id: "demo-ps1",
+    platform: "ps1",
+    title: "Steel Harbor",
+    year: 1999,
+    overview: "A rain-soaked port city on the edge of collapse.",
+    path: "C:\\Users\\Ben\\Videos\\Spindle\\Games\\Steel Harbor\\Steel Harbor.chd",
+    sizeBytes: 412_000_000,
+    crc32: "aabbccdd",
+    sha1: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    datMatch: { datName: "Sony - PlayStation", gameName: "Steel Harbor (USA)", status: "ok", summary: "Matches Steel Harbor (USA) (SHA-1)." },
+    addedAt: Date.now() - 86_400_000,
+    source: "rip",
+    posterPath: "demo://steel-harbor",
+  },
+  {
+    id: "demo-gc",
+    platform: "gamecube",
+    title: "Tidal Cross",
+    year: 2003,
+    overview: "A river-racing adventure imported from a CleanRip dump.",
+    path: "C:\\Users\\Ben\\Videos\\Spindle\\Games\\Tidal Cross\\Tidal Cross.iso",
+    sizeBytes: 1_459_978_240,
+    addedAt: Date.now() - 3_600_000,
+    source: "import",
+    posterPath: "demo://tidal-cross",
+  },
+  {
+    id: "demo-wii",
+    platform: "wii",
+    title: "Beacon Kart",
+    year: 2008,
+    path: "C:\\Users\\Ben\\Videos\\Spindle\\Games\\Beacon Kart\\Beacon Kart.rvz",
+    sizeBytes: 890_000_000,
+    addedAt: Date.now() - 7_200_000,
+    source: "import",
+  },
 ];

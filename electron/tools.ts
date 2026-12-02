@@ -2,12 +2,18 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { parseHandbrakeVersion, parseNvencEncoders } from "../shared/handbrake";
+import type { EmulatorInfo } from "../shared/games";
+import { emulatorCandidates } from "../shared/games";
 import type { ToolStatus } from "../shared/types";
 import { runCollect } from "./run";
 
 export const MAKEMKV_DOWNLOAD_URL = "https://www.makemkv.com/download/";
 export const HANDBRAKE_DOWNLOAD_URL = "https://handbrake.fr/downloads2.php";
 export const NVIDIA_DRIVER_URL = "https://www.nvidia.com/Download/index.aspx";
+export const DOLPHIN_DOWNLOAD_URL = "https://dolphin-emu.org/download/";
+export const TMDB_API_URL = "https://www.themoviedb.org/settings/api";
+export const IGDB_DEV_URL = "https://dev.twitch.tv/console";
+export const SCREENSCRAPER_URL = "https://www.screenscraper.fr/";
 
 type Env = Record<string, string | undefined>;
 
@@ -77,6 +83,61 @@ export function findHandbrake(override?: string): string | undefined {
   ]);
 }
 
+/** Folder that holds a bundled tool in a packaged app or a source checkout. */
+export function bundledResourceDir(kind: "handbrake" | "chdman", opts: { isPackaged: boolean; resourcesPath: string; appRoot: string }): string {
+  return opts.isPackaged ? path.join(opts.resourcesPath, kind) : path.join(opts.appRoot, "vendor", kind);
+}
+
+export function bundledExe(
+  kind: "handbrake" | "chdman",
+  opts: { isPackaged: boolean; resourcesPath: string; appRoot: string; platform?: string },
+): string {
+  const win = (opts.platform ?? process.platform) === "win32";
+  const exe = kind === "handbrake" ? (win ? "HandBrakeCLI.exe" : "HandBrakeCLI") : win ? "chdman.exe" : "chdman";
+  return path.join(bundledResourceDir(kind, opts), exe);
+}
+
+export function resolveTool(opts: { override?: string; bundled?: string; preferBundled?: boolean; system?: string }): { path?: string; source?: "bundled" | "system" | "custom" } {
+  if (opts.override && firstExisting([opts.override])) return { path: opts.override, source: "custom" };
+  if (opts.preferBundled !== false && opts.bundled && firstExisting([opts.bundled])) return { path: opts.bundled, source: "bundled" };
+  if (opts.system) return { path: opts.system, source: "system" };
+  if (opts.bundled && firstExisting([opts.bundled])) return { path: opts.bundled, source: "bundled" };
+  return {};
+}
+
+/** Places to look for DolphinTool (never bundled). */
+export function dolphinToolCandidates(platform: string, env: Env, home: string, override?: string): string[] {
+  const out: string[] = [];
+  if (override) out.push(override);
+  if (platform === "win32") {
+    const pf = [env["ProgramFiles"], env["ProgramFiles(x86)"], env["ProgramW6432"], "C:\\Program Files", "C:\\Program Files (x86)"].filter(Boolean) as string[];
+    for (const base of new Set(pf)) {
+      out.push(path.win32.join(base, "Dolphin", "DolphinTool.exe"), path.win32.join(base, "Dolphin-x64", "DolphinTool.exe"));
+    }
+    if (env["LOCALAPPDATA"]) out.push(path.win32.join(env["LOCALAPPDATA"], "Programs", "Dolphin", "DolphinTool.exe"));
+    out.push(path.win32.join(home, "AppData", "Roaming", "Dolphin Emulator", "DolphinTool.exe"));
+  } else {
+    out.push("/usr/bin/dolphin-tool", "/usr/local/bin/dolphin-tool", path.posix.join(home, "Applications", "Dolphin", "dolphin-tool"));
+  }
+  return out;
+}
+
+export function findChdman(bundled?: string): string | undefined {
+  const names = process.platform === "win32" ? ["chdman.exe"] : ["chdman"];
+  return firstExisting([
+    ...(bundled ? [bundled] : []),
+    ...pathCandidates(process.platform, process.env.PATH || process.env.Path, names),
+  ]);
+}
+
+export function findDolphinTool(override?: string): string | undefined {
+  const names = process.platform === "win32" ? ["DolphinTool.exe", "dolphin-tool.exe"] : ["dolphin-tool", "DolphinTool"];
+  return firstExisting([
+    ...dolphinToolCandidates(process.platform, process.env, os.homedir(), override),
+    ...pathCandidates(process.platform, process.env.PATH || process.env.Path, names),
+  ]);
+}
+
 async function detectGpu(): Promise<{ name?: string; nvidia: boolean }> {
   const smi = await runCollect("nvidia-smi", ["--query-gpu=name", "--format=csv,noheader"], 8000);
   const name = smi.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
@@ -94,10 +155,19 @@ async function detectGpu(): Promise<{ name?: string; nvidia: boolean }> {
   return { nvidia: false };
 }
 
-export async function detectTools(overrides: { makemkvPath?: string; handbrakePath?: string }): Promise<ToolStatus> {
+export async function detectTools(overrides: {
+  makemkvPath?: string;
+  handbrakePath?: string;
+  useBundledHandbrake?: boolean;
+  bundledHandbrake?: string;
+  bundledChdman?: string;
+  dolphinToolPath?: string;
+}): Promise<ToolStatus> {
   const status: ToolStatus = {
     makemkv: { found: false },
     handbrake: { found: false, nvencEncoders: [] },
+    chdman: { found: false },
+    dolphinTool: { found: false },
     gpu: { nvidia: false },
     platform: process.platform,
   };
@@ -109,14 +179,29 @@ export async function detectTools(overrides: { makemkvPath?: string; handbrakePa
     const v = /MakeMKV v([\d.]+)/.exec(r.stdout + r.stderr);
     if (v) status.makemkv.version = v[1];
   }
-  const hb = findHandbrake(overrides.handbrakePath);
-  if (hb) {
-    status.handbrake = { found: true, path: hb, nvencEncoders: [] };
-    const help = await runCollect(hb, ["--help"], 15000);
+  const sysHb = findHandbrake();
+  const hb = resolveTool({
+    override: overrides.handbrakePath,
+    bundled: overrides.bundledHandbrake,
+    preferBundled: overrides.useBundledHandbrake !== false,
+    system: sysHb,
+  });
+  if (hb.path) {
+    status.handbrake = { found: true, path: hb.path, nvencEncoders: [], source: hb.source };
+    const help = await runCollect(hb.path, ["--help"], 15000);
     status.handbrake.nvencEncoders = parseNvencEncoders(help.stdout + help.stderr);
-    const ver = await runCollect(hb, ["--version"], 15000);
+    const ver = await runCollect(hb.path, ["--version"], 15000);
     status.handbrake.version = parseHandbrakeVersion(ver.stdout + ver.stderr);
   }
+  const chd = resolveTool({ bundled: overrides.bundledChdman, preferBundled: true, system: findChdman() });
+  if (chd.path) {
+    status.chdman = { found: true, path: chd.path, source: chd.source };
+    const ver = await runCollect(chd.path, [], 8000);
+    const m = /(?:chdman|MAME).*?v?(\d[\d.]+)/i.exec(ver.stdout + ver.stderr) || /(\d+\.\d+)/.exec(ver.stdout + ver.stderr);
+    if (m) status.chdman.version = m[1];
+  }
+  const dol = findDolphinTool(overrides.dolphinToolPath);
+  if (dol) status.dolphinTool = { found: true, path: dol };
   status.gpu = await detectGpu();
   return status;
 }
@@ -145,4 +230,13 @@ export function writeMakemkvSettings(next: string, file = makemkvSettingsPath())
   }
   fs.writeFileSync(file, next, "utf8");
   return backup;
+}
+
+
+export function findExisting(list: string[]): string | undefined {
+  return firstExisting(list);
+}
+
+export function findEmulator(info: EmulatorInfo, override?: string): string | undefined {
+  return firstExisting(emulatorCandidates(info, process.platform, process.env, os.homedir(), override));
 }

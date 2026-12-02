@@ -1,8 +1,8 @@
 {
   "name": "spindle",
   "productName": "Spindle",
-  "version": "0.2.0",
-  "description": "Spindle: a Windows front end for MakeMKV and HandBrakeCLI that finds a DVD's main movie and saves it as MKV with every audio and subtitle track, and can shrink a movie from the disc or from an existing MKV with NVIDIA NVENC. No decryption code included.",
+  "version": "0.3.0",
+  "description": "Spindle: a Windows app for movie DVDs and game discs you own. Bundles official HandBrakeCLI and chdman. Drives user-installed MakeMKV for movie rips. Optional TMDb / IGDB metadata. No decryption or circumvention code, keys, emulators, or BIOS files.",
   "author": {
     "name": "bentheclanker",
     "email": "bentheclanker@users.noreply.github.com"
@@ -21,7 +21,8 @@
     "test": "vitest run",
     "screenshots": "node scripts/screenshots.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/copy-installer.mjs"
+    "dist:win": "npm run bundle:tools && npm run build && electron-builder --win nsis portable --x64 --publish never && node scripts/copy-installer.mjs",
+    "bundle:tools": "node scripts/bundle-tools.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

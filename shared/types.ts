@@ -92,9 +92,13 @@ export interface EncodeOptions {
   deinterlace?: boolean;
 }
 
+export type ToolSource = "bundled" | "system" | "custom";
+
 export interface ToolStatus {
   makemkv: { found: boolean; path?: string; version?: string; problem?: string };
-  handbrake: { found: boolean; path?: string; version?: string; nvencEncoders: string[]; problem?: string };
+  handbrake: { found: boolean; path?: string; version?: string; nvencEncoders: string[]; problem?: string; source?: ToolSource };
+  chdman: { found: boolean; path?: string; version?: string; source?: ToolSource };
+  dolphinTool: { found: boolean; path?: string };
   gpu: { name?: string; nvidia: boolean };
   platform: string;
 }
@@ -120,9 +124,21 @@ export interface Settings {
   shrinkOutputDir?: string | null;
   /** Permanently delete the source MKV after a successful shrink. Off by default. */
   deleteOriginal: boolean;
+  /** Prefer the HandBrakeCLI shipped with Spindle. On by default. */
+  useBundledHandbrake: boolean;
+  /** Look up title, year, overview and poster (needs a TMDb key). Off by default. */
+  movieDetails: boolean;
+  /** When movie details are applied, name the output Title (Year)/Title (Year).mkv. On with movie details. */
+  plexFolders: boolean;
+  /** Folder for ripped and imported games. */
+  gamesDir: string;
+  /** After a CD/DVD rip, compress to CHD with the bundled chdman. On by default. */
+  compressToChd: boolean;
+  /** User-chosen paths for emulators and DolphinTool, keyed by id. */
+  emulatorPaths: Record<string, string>;
 }
 
-export type JobKind = "rip" | "shrink";
+export type JobKind = "rip" | "shrink" | "game";
 export type JobStage = "idle" | "ripping" | "encoding" | "finishing" | "done" | "failed" | "cancelled";
 export type QueueStatus = "waiting" | "encoding" | "done" | "failed" | "cancelled";
 
@@ -174,4 +190,9 @@ export interface MkvInfo {
   chapters?: number;
   audioBitrates?: number[];
   error?: string;
+  /** Optional TMDb pick used when saving as Title (Year)/Title (Year).mkv. */
+  movieTitle?: string;
+  movieYear?: number;
+  posterFile?: string;
+  usePlexLayout?: boolean;
 }

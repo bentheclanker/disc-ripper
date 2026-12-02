@@ -1,5 +1,6 @@
 # Auto-update is off: publish is null, no latest.yml is produced.
-# MakeMKV and HandBrakeCLI are NOT bundled; the user installs them.
+# HandBrakeCLI and chdman are bundled (GPL, with source offer). MakeMKV is not.
+# No decryption, keys, emulators, BIOS, or Redump DAT files are bundled.
 appId: com.bentheclanker.spindle
 productName: Spindle
 copyright: Copyright © 2026 bentheclanker
@@ -11,10 +12,26 @@ files:
   - dist/assets/**
   - dist-electron/**
   - package.json
+extraResources:
+  - from: vendor/handbrake
+    to: handbrake
+    filter:
+      - "**/*"
+      - "!**/*.zip"
+  - from: vendor/chdman
+    to: chdman
+    filter:
+      - "**/*"
+  - from: licenses
+    to: licenses
+    filter:
+      - "**/*"
 asar: true
 win:
   target:
     - target: nsis
+      arch: [x64]
+    - target: portable
       arch: [x64]
   icon: build/icon.ico
   artifactName: Spindle-Setup-${version}-x64.${ext}
@@ -26,4 +43,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Spindle
   artifactName: Spindle-Setup-${version}-x64.${ext}
+  license: licenses/SOURCE-OFFER.txt
+portable:
+  artifactName: Spindle-Portable-${version}-x64.${ext}
 publish: null

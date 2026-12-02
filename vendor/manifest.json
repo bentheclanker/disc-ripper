@@ -1,0 +1,14 @@
+{
+  "handbrake": {
+    "version": "1.11.2",
+    "url": "https://github.com/HandBrake/HandBrake/releases/download/1.11.2/HandBrakeCLI-1.11.2-win-x86_64.zip",
+    "sha256": "80bfe8d5f5d11cc3ef76b834add3ed4e82dee6523ffeb435c283f88b1a21f09d",
+    "exe": "HandBrakeCLI.exe"
+  },
+  "mame": {
+    "version": "0.289",
+    "url": "https://github.com/mamedev/mame/releases/download/mame0289/mame0289b_x64.exe",
+    "sha256": "a1aa7912168c9d1b05e611906bc21b8b9be3935822aead36d12a1da363150b7d",
+    "extract": "chdman.exe"
+  }
+}

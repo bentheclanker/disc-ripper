@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<!DOCTYPE datafile PUBLIC "-//Logiqx//DTD ROM Management Datafile//EN" "http://www.logiqx.com/Dats/datafile.dtd">
+<datafile>
+  <header>
+    <name>Sony - PlayStation</name>
+    <description>Sony - PlayStation (sample)</description>
+    <version>2024-01-01</version>
+    <homepage>http://redump.org/</homepage>
+  </header>
+  <game name="Steel Harbor (USA)">
+    <category>Games</category>
+    <description>Steel Harbor (USA)</description>
+    <rom name="Steel Harbor (USA) (Track 1).bin" size="2352" crc="AABBCCDD" md5="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" sha1="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"/>
+    <rom name="Steel Harbor (USA) (Track 2).bin" size="4704" crc="11223344" md5="cccccccccccccccccccccccccccccccc" sha1="dddddddddddddddddddddddddddddddddddddddd"/>
+  </game>
+  <game name="Other Game (Europe)">
+    <description>Other Game (Europe)</description>
+    <rom name="Other Game (Europe).bin" size="2352" crc="FFFFFFFF" md5="11111111111111111111111111111111" sha1="2222222222222222222222222222222222222222"/>
+  </game>
+</datafile>

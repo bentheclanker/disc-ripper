@@ -1,0 +1,29 @@
+Source offer for GPL components bundled with Spindle
+====================================================
+
+Spindle is a front end that launches other programs as separate processes
+("mere aggregation"). It includes two third-party command-line tools:
+
+1. HandBrakeCLI 1.11.2 (Windows x86_64)
+   Licence: GNU General Public License version 2 (see HANDBRAKE-COPYING).
+   Official build: https://github.com/HandBrake/HandBrake/releases/tag/1.11.2
+   Project: https://handbrake.fr/
+
+2. chdman, taken from the official MAME 0.289 Windows x64 package
+   The MAME project is licensed under the GNU GPL version 2 or later
+   (see MAME-COPYING). The chdman source file itself is also available
+   under a BSD-3-Clause notice in the MAME tree (src/tools/chdman.cpp).
+   Official package: https://github.com/mamedev/mame/releases/tag/mame0289
+   Project: https://www.mamedev.org/
+   Spindle does not claim any endorsement by the MAME or HandBrake authors.
+
+If you received a copy of this software and cannot obtain the corresponding
+source for those GPL components from the URLs above, you may request it
+from the distributor of this copy for three years after you received it, on
+a physical medium, at no more than the cost of performing that distribution.
+
+Contact: bentheclanker@users.noreply.github.com
+
+Spindle itself includes no decryption or circumvention code, does not bundle
+MakeMKV, DolphinTool, emulators, BIOS files, Redump DAT files, or API keys,
+and does not ship or handle console encryption keys.

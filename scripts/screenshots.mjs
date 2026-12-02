@@ -38,10 +38,29 @@ check("08 shrink done", await runAutomation(
   { ...size, extraArgs: ["--demo-scenario=shrink-done"] },
 ));
 
+check("09 movie details", await runAutomation([
+  { wait: 700 },
+  click("Read disc"),
+  { wait: 1400, shot: shot("09-movie-details.png") },
+], { ...size, extraArgs: ["--demo-scenario=movie-details"] }));
+
+check("10 games library", await runAutomation([
+  { wait: 900, shot: shot("10-games-library.png") },
+], { ...size, extraArgs: ["--demo-scenario=games"] }));
+
+check("11 games rip", await runAutomation([
+  { wait: 900, shot: shot("11-games-rip.png") },
+], { ...size, extraArgs: ["--demo-scenario=games-rip"] }));
+
+check("12 games import", await runAutomation([
+  { wait: 900, shot: shot("12-games-import.png") },
+], { ...size, extraArgs: ["--demo-scenario=games-import"] }));
+
 const expected = [
   "01-setup-tools-missing.png", "02-first-run-notice.png", "03-main-movie-found.png",
   "04-decoy-disc-details.png", "05-ripping-nvenc-progress.png", "06-finished.png",
   "07-make-smaller-queue.png", "08-make-smaller-done.png",
+  "09-movie-details.png", "10-games-library.png", "11-games-rip.png", "12-games-import.png",
 ];
 for (const f of expected) {
   const st = fs.statSync(path.join(outDir, f));

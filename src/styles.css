@@ -99,3 +99,40 @@ header { flex-wrap: wrap; }
 
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .output { gap: 8px; }
+.tabs.sections { margin-right: 4px; }
+button.opts { margin-left: auto; }
+.year { width: 80px; flex: 0 0 80px; }
+.meta-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); }
+.movie-card { display: grid; grid-template-columns: 72px 1fr; gap: 10px; align-items: start; }
+.movie-card .poster, .boxart { width: 72px; height: 108px; border-radius: 6px; overflow: hidden; background: #2a3144; display: grid; place-items: center; font-size: 28px; color: var(--accent2); }
+.movie-card .poster img, .boxart img { width: 100%; height: 100%; object-fit: cover; }
+.overview { margin: 6px 0; font-size: 13px; }
+.match { display: inline-block; margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #1d3a2a; color: var(--ok); }
+.match.close { background: #3a3420; color: var(--warn); }
+.match.no { background: #3a1d1d; color: var(--bad); }
+.hit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+button.link { background: none; border: none; padding: 0; color: var(--accent2); text-decoration: underline; }
+.modal.wide { width: min(640px, 92vw); max-height: 86vh; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.modal h3 { margin: 10px 0 0; font-size: 14px; }
+.games { display: flex; flex-direction: column; gap: 12px; flex: 1; }
+.games .tabs.sub { align-self: flex-start; }
+.games-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr); gap: 12px; align-items: start; }
+.game-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.game-tile { text-align: left; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 4px; }
+.game-tile.on { border-color: var(--accent); }
+.game-tile .boxart { width: 100%; height: 160px; }
+.boxart.ph.plat-ps1 { background: linear-gradient(160deg, #3b4a8a, #1a2038); }
+.boxart.ph.plat-gamecube, .boxart.ph.plat-wii { background: linear-gradient(160deg, #4a6ea8, #1c2a40); }
+.boxart.ph.plat-ps2 { background: linear-gradient(160deg, #2a4a6a, #111827); }
+.game-title { font-weight: 600; }
+.dat-badge { font-size: 11px; color: var(--ok); }
+.dat-badge.mismatch, .dat-badge.incomplete { color: var(--warn); }
+.dat-badge.not-in-dat { color: var(--muted); }
+.dat-line.ok { color: var(--ok); }
+.path { word-break: break-all; }
+.banner.tight { padding: 8px 10px; margin: 4px 0; }
+.key-box { display: flex; flex-direction: column; gap: 6px; }
+header { flex-wrap: wrap; }
+@media (max-width: 1100px) {
+  .games-layout { grid-template-columns: 1fr; }
+}

@@ -18,6 +18,12 @@ export function defaultSettings(videosDir: string): Settings {
     audioMode: "copy",
     shrinkOutputDir: null,
     deleteOriginal: false,
+    useBundledHandbrake: true,
+    movieDetails: false,
+    plexFolders: true,
+    gamesDir: path.join(videosDir, "Spindle", "Games"),
+    compressToChd: true,
+    emulatorPaths: {},
   };
 }
 
@@ -52,6 +58,7 @@ export const SETTINGS_KEYS: (keyof Settings)[] = [
   "outputDir", "ejectWhenDone", "minLengthSec", "acknowledgedNotice",
   "shrinkAfterRip", "keepLossless", "sizePreset", "encoder", "quality",
   "targetSizeGb", "audioMode", "shrinkOutputDir", "deleteOriginal",
+  "useBundledHandbrake", "movieDetails", "plexFolders", "gamesDir", "compressToChd", "emulatorPaths",
 ];
 
 export class SettingsStore {

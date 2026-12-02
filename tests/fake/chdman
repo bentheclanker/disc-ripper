@@ -1,0 +1,25 @@
+#!/bin/sh
+# Test stand-in for chdman. createcd/createdvd -i in -o out writes a tiny marker file.
+set -e
+cmd=$1
+shift || true
+in=""
+out=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i) in=$2; shift 2 ;;
+    -o) out=$2; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ "$cmd" = "createcd" ] || [ "$cmd" = "createdvd" ]; then
+  if [ ! -f "$in" ] && [ ! -e "$in" ]; then
+    echo "chdman: missing input $in" >&2
+    exit 1
+  fi
+  printf 'CHDMAN-FAKE %s %s\n' "$cmd" "$(basename "$in")" > "$out"
+  echo "Compression complete"
+  exit 0
+fi
+echo "chdman fake — usage: chdman createcd|createdvd -i in -o out"
+exit 0

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { DiscRead, ToolReport } from "../shared/api";
+import type { DiscRead, SecretStatus, ToolReport } from "../shared/api";
 import { formatBytes, formatDuration } from "../shared/duration";
 import { prettyDiscName } from "../shared/naming";
 import { AUDIO_MODES, ENCODERS, QUALITY_MAX, QUALITY_MIN, SIZE_PRESETS, estimateOutputBytes, formatSaved, sizePresetById, type EstimateInput } from "../shared/size";
 import type { AudioMode, DriveInfo, EncoderId, JobState, MkvInfo, Settings, SizePresetId, TitleInfo } from "../shared/types";
+import { MovieDetailsPanel, moviePayload, type PickedMovie } from "./MovieDetails";
+import { GamesView } from "./GamesView";
 
 const idleJob: JobState = { stage: "idle", percent: 0, stagePercent: 0, stageLabel: "", outputs: [], warnings: [] };
 const api = () => window.spindle;
@@ -47,6 +49,11 @@ export function App() {
   const [version, setVersion] = useState("");
   const [demo, setDemo] = useState(false);
   const [tab, setTab] = useState<"disc" | "shrink">("disc");
+  const [section, setSection] = useState<"movies" | "games">("movies");
+  const [gameTab, setGameTab] = useState<"library" | "rip" | "import">("library");
+  const [picked, setPicked] = useState<PickedMovie | null>(null);
+  const [secrets, setSecrets] = useState<SecretStatus | null>(null);
+  const [showOptions, setShowOptions] = useState(false);
   const [report, setReport] = useState<ToolReport | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -86,6 +93,11 @@ export function App() {
     a.info().then(async (i) => {
       setVersion(i.version);
       setDemo(i.demo);
+      if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import") {
+        setSection("games");
+        if (i.demoScenario === "games-rip") setGameTab("rip");
+        if (i.demoScenario === "games-import") setGameTab("import");
+      }
       if (i.demoScenario === "shrink" || i.demoScenario === "shrink-done") {
         setTab("shrink");
         const paths = [
@@ -97,6 +109,7 @@ export function App() {
       }
     });
     a.getSettings().then(setSettings);
+    a.secretStatus().then(setSecrets);
     refreshTools().then((r) => {
       if (r.tools.makemkv.found) void refreshDrives();
     });
@@ -139,7 +152,7 @@ export function App() {
   async function startRip() {
     if (driveIndex === null || selected === null) return;
     setLogLines([]);
-    const r = await api().startJob({ driveIndex, titleIndex: selected, movieName: name });
+    const r = await api().startJob({ driveIndex, titleIndex: selected, movieName: picked?.title || name, ...moviePayload(picked, settings!) });
     if (!r.ok) setNotice(r.error || "Couldn't start.");
     else setNotice(null);
   }
@@ -158,7 +171,9 @@ export function App() {
   async function startShrink() {
     if (!mkvs.length) return;
     setLogLines([]);
-    const r = await api().startShrink({ paths: mkvs.filter((m) => !m.error).map((m) => m.path) });
+    const paths = mkvs.filter((m) => !m.error).map((m) => m.path);
+    const movies = picked && settings ? Object.fromEntries(paths.map((p) => [p, moviePayload(picked, settings)])) : undefined;
+    const r = await api().startShrink({ paths, movies });
     if (!r.ok) setNotice(r.error || "Couldn't start.");
     else setNotice(null);
   }
@@ -184,6 +199,12 @@ export function App() {
         ]);
       },
       showAdvanced: setShowAdvanced,
+      setSection,
+      setGameTab: (t: "library" | "rip" | "import") => {
+        setSection("games");
+        setGameTab(t);
+      },
+      openOptions: () => setShowOptions(true),
     };
   });
 
@@ -193,7 +214,7 @@ export function App() {
   }
 
   const nvencOk = (tools?.handbrake.nvencEncoders.length ?? 0) > 0;
-  const toolsMissing = tools && (!tools.makemkv.found || !tools.handbrake.found);
+  const toolsMissing = Boolean(section === "movies" && tab === "disc" && tools && !tools.makemkv.found);
 
   if (!settings || !report) return <div className="boot">Starting Spindle…</div>;
 
@@ -202,7 +223,7 @@ export function App() {
       <div className="modal-bg">
         <div className="modal">
           <h2>Before you start</h2>
-          <p>Spindle is a front end. It doesn't contain any code for getting past copy protection, and it doesn't download any. It runs MakeMKV and HandBrake, which you install yourself, to save a DVD you own as a file for your own use, or to make an MKV you already have smaller.</p>
+          <p>Spindle is a front end. It doesn't contain any code for getting past copy protection, and it doesn't download any. For movies it runs MakeMKV (which you install yourself) and a bundled HandBrakeCLI to save a DVD you own as a file for your own use, or to make an MKV you already have smaller. For games it can read unprotected PC, PlayStation and PlayStation 2 discs, or import dumps you already made on your own console. It will not decrypt discs or handle console keys.</p>
           <p className="muted">Copy-protection laws differ by country. In the UK, copying a protected disc is not allowed, even for personal use. Spindle can't decide what's legal for you, so check your local rules before you rip a disc.</p>
           <button className="primary" onClick={() => patch({ acknowledgedNotice: true })}>I understand</button>
         </div>
@@ -229,16 +250,23 @@ export function App() {
           <span className="logo" aria-hidden />
           <div>
             <h1>Spindle</h1>
-            <span className="muted">DVD to MKV, or make a file smaller</span>
+            <span className="muted">Movies and games from discs you own</span>
           </div>
         </div>
-        <nav className="tabs" aria-label="Mode">
-          <button className={`tabbtn ${tab === "disc" ? "on" : ""}`} onClick={() => setTab("disc")} disabled={busy && job.kind === "shrink"}>From a disc</button>
-          <button className={`tabbtn ${tab === "shrink" ? "on" : ""}`} onClick={() => setTab("shrink")} disabled={busy && job.kind === "rip"}>Make smaller</button>
+        <nav className="tabs sections" aria-label="Section">
+          <button className={`tabbtn ${section === "movies" ? "on" : ""}`} onClick={() => setSection("movies")} disabled={busy && job.kind === "game"}>Movies</button>
+          <button className={`tabbtn ${section === "games" ? "on" : ""}`} onClick={() => setSection("games")} disabled={busy && job.kind !== "game"}>Games</button>
         </nav>
+        {section === "movies" && (
+          <nav className="tabs" aria-label="Mode">
+            <button className={`tabbtn ${tab === "disc" ? "on" : ""}`} onClick={() => setTab("disc")} disabled={busy && job.kind === "shrink"}>From a disc</button>
+            <button className={`tabbtn ${tab === "shrink" ? "on" : ""}`} onClick={() => setTab("shrink")} disabled={busy && job.kind === "rip"}>Make smaller</button>
+          </nav>
+        )}
+        <button className="opts" onClick={() => setShowOptions(true)}>Options</button>
         <div className="chips">
           <Chip ok={tools!.makemkv.found} label={tools!.makemkv.found ? `MakeMKV ${tools!.makemkv.version ?? ""}` : "MakeMKV missing"} />
-          <Chip ok={tools!.handbrake.found} warn={!tools!.handbrake.found} label={tools!.handbrake.found ? `HandBrake ${tools!.handbrake.version ?? ""}` : "HandBrake missing (needed to shrink)"} />
+          <Chip ok={tools!.handbrake.found} warn={!tools!.handbrake.found} label={tools!.handbrake.found ? `HandBrake ${tools!.handbrake.version ?? ""}${tools!.handbrake.source === "bundled" ? " (bundled)" : ""}` : "HandBrake missing (needed to shrink)"} />
           <Chip ok={tools!.gpu.nvidia && nvencOk} warn label={tools!.gpu.nvidia ? (nvencOk || !tools!.handbrake.found ? tools!.gpu.name ?? "NVIDIA GPU" : `${tools!.gpu.name ?? "NVIDIA GPU"}, no NVENC in HandBrake`) : "No NVIDIA GPU found"} />
           {demo && <span className="chip demo">demo</span>}
         </div>
@@ -246,8 +274,8 @@ export function App() {
 
       {toolsMissing && (
         <section className="setup">
-          <h2>Set up the tools</h2>
-          <p className="muted">Spindle doesn't include or download these. Install them from their official sites, then press Check again.</p>
+          <h2>MakeMKV is needed to rip movie DVDs</h2>
+          <p className="muted">Spindle does not include or download MakeMKV, and includes no decryption code. Install MakeMKV from the official site, then press Check again. HandBrakeCLI is bundled with this app for shrinking.</p>
           <div className="tool-cards">
             <div className={`tool-card ${tools!.makemkv.found ? "ok" : ""}`}>
               <h3>MakeMKV {tools!.makemkv.found ? "✓" : "(needed to rip a disc)"}</h3>
@@ -260,8 +288,8 @@ export function App() {
               )}
             </div>
             <div className={`tool-card ${tools!.handbrake.found ? "ok" : ""}`}>
-              <h3>HandBrakeCLI {tools!.handbrake.found ? "✓" : "(needed to shrink)"}</h3>
-              <p>Makes the movie smaller, from the disc or from an MKV you already have. Get the "Command Line Version" for Windows.</p>
+              <h3>HandBrakeCLI {tools!.handbrake.found ? (tools!.handbrake.source === "bundled" ? "✓ bundled" : "✓") : "(needed to shrink)"}</h3>
+              <p>Makes the movie smaller, from the disc or from an MKV you already have. Spindle ships the official Windows CLI (GPL) and uses it by default. You can still pick a copy you installed yourself in Options.</p>
               {tools!.handbrake.found ? <code>{tools!.handbrake.path}</code> : (
                 <div className="row">
                   <button className="primary" onClick={() => api().openDownload("handbrake")}>Open handbrake.fr download page</button>
@@ -276,7 +304,7 @@ export function App() {
         </section>
       )}
 
-      {tab === "disc" && report.tools.makemkv.found && !report.trackRule.keepsAll && (
+      {section === "movies" && tab === "disc" && report.tools.makemkv.found && !report.trackRule.keepsAll && (
         <section className="banner warn">
           <div>
             <strong>MakeMKV is set to skip some audio or subtitle languages.</strong>
@@ -286,14 +314,14 @@ export function App() {
         </section>
       )}
 
-      {notice && (
+      {section === "movies" && notice && (
         <section className="banner err">
           <div>{notice}</div>
           <button onClick={() => setNotice(null)}>Dismiss</button>
         </section>
       )}
 
-      {tab === "disc" ? (
+      {section === "movies" && (tab === "disc" ? (
         <main>
           <section className="card disc">
             <div className="card-head">
@@ -348,6 +376,17 @@ export function App() {
               <label>Movie name
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Movie name" disabled={busy} />
               </label>
+              <MovieDetailsPanel
+                enabled={settings.movieDetails}
+                seed={name}
+                durationSec={chosen?.durationSec}
+                disabled={busy}
+                secrets={secrets}
+                onSecrets={async () => setSecrets(await api().secretStatus())}
+                onToggle={(on) => { void patch({ movieDetails: on }); if (!on) setPicked(null); }}
+                onPick={setPicked}
+                picked={picked}
+              />
               <label>Folder
                 <div className="row">
                   <input readOnly value={settings.outputDir} />
@@ -434,6 +473,17 @@ export function App() {
             <section className="card output">
               <h2>2. How small</h2>
               <ShrinkControls settings={settings} nvenc={tools!.handbrake.nvencEncoders} handbrake={tools!.handbrake.found} disabled={busy} advanced={showAdvanced} onAdvanced={setShowAdvanced} onPatch={patch} onPreset={applySizePreset} />
+              <MovieDetailsPanel
+                enabled={settings.movieDetails}
+                seed={mkvs[0]?.name || ""}
+                durationSec={mkvs[0]?.durationSec}
+                disabled={busy}
+                secrets={secrets}
+                onSecrets={async () => setSecrets(await api().secretStatus())}
+                onToggle={(on) => { void patch({ movieDetails: on }); if (!on) setPicked(null); }}
+                onPick={setPicked}
+                picked={picked}
+              />
               <label>Save to
                 <select
                   disabled={busy}
@@ -475,8 +525,29 @@ export function App() {
             <ProgressCard job={job} settings={settings} showLog={showLog} setShowLog={setShowLog} logLines={logLines} logRef={logRef} shrinkOn />
           </div>
         </main>
+      ))}
+      {section === "games" && settings && (
+        <GamesView
+          initialTab={gameTab}
+          gamesDir={settings.gamesDir}
+          compressToChd={settings.compressToChd}
+          busyMovie={busy && job.kind !== "game"}
+          onPatchDir={async () => { const f = await api().chooseFolder(); if (f) await patch({ gamesDir: f }); }}
+          onPatchChd={(on) => void patch({ compressToChd: on })}
+        />
       )}
-      <footer className="muted small">Spindle {version} · includes no decryption code · MakeMKV and HandBrake are separate programs by their own authors</footer>
+      {showOptions && settings && (
+        <OptionsModal
+          settings={settings}
+          tools={tools!}
+          secrets={secrets}
+          onClose={() => setShowOptions(false)}
+          onPatch={patch}
+          onSecrets={async () => setSecrets(await api().secretStatus())}
+          onTools={async () => setReport(await api().detectTools())}
+        />
+      )}
+      <footer className="muted small">Spindle {version} · bundled HandBrakeCLI and chdman (see licences) · includes no decryption code · MakeMKV is a separate program by its author</footer>
     </div>
   );
 }
@@ -638,5 +709,85 @@ function TitleRow({ t, isMain, selected, expanded, reasons, disabled, onSelect, 
         </td></tr>
       )}
     </>
+  );
+}
+
+
+function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, onTools }: {
+  settings: Settings;
+  tools: NonNullable<ToolReport["tools"]>;
+  secrets: SecretStatus | null;
+  onClose: () => void;
+  onPatch: (p: Partial<Settings>) => void;
+  onSecrets: () => Promise<void>;
+  onTools: () => Promise<void>;
+}) {
+  const [tmdb, setTmdb] = useState("");
+  const [igdbId, setIgdbId] = useState("");
+  const [igdbSecret, setIgdbSecret] = useState("");
+  const api = () => window.spindle;
+  async function save(id: "tmdb" | "igdbClientId" | "igdbClientSecret", value: string) {
+    const r = await api().setSecret(id, value);
+    if (r.ok) {
+      if (id === "tmdb") setTmdb("");
+      if (id === "igdbClientId") setIgdbId("");
+      if (id === "igdbClientSecret") setIgdbSecret("");
+      await onSecrets();
+    }
+  }
+  return (
+    <div className="modal-bg" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal wide">
+        <h2>Options</h2>
+        <h3>HandBrake</h3>
+        <label className="check">
+          <input type="checkbox" checked={settings.useBundledHandbrake} onChange={async (e) => { await onPatch({ useBundledHandbrake: e.target.checked }); await onTools(); }} />
+          Use the HandBrakeCLI bundled with Spindle
+        </label>
+        <p className="muted small">{tools.handbrake.found ? `${tools.handbrake.source === "bundled" ? "Bundled" : "Installed"} ${tools.handbrake.version ?? ""} — ${tools.handbrake.path}` : "Not found."} Licensed under the GPL; see the licences folder in the install.</p>
+        <div className="row">
+          <button onClick={async () => { const r = await api().browseTool("handbrake"); if (r) await onTools(); }}>Use a different HandBrakeCLI…</button>
+        </div>
+        <h3>Movie details</h3>
+        <label className="check">
+          <input type="checkbox" checked={settings.movieDetails} onChange={(e) => onPatch({ movieDetails: e.target.checked })} />
+          Look up title, year, overview and poster (TMDb)
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={settings.plexFolders} onChange={(e) => onPatch({ plexFolders: e.target.checked })} />
+          Save as Title (Year)/Title (Year).mkv with poster.jpg
+        </label>
+        <p className="muted small">Needs a free API key from themoviedb.org. {secrets?.keys.tmdb ? "A key is saved on this computer." : "No key saved yet."} {secrets && !secrets.available ? "This computer can’t encrypt stored keys, so Spindle won’t save them." : ""}</p>
+        <div className="row">
+          <input type="password" autoComplete="off" placeholder="TMDb API key" value={tmdb} onChange={(e) => setTmdb(e.target.value)} />
+          <button className="primary" disabled={!tmdb.trim()} onClick={() => void save("tmdb", tmdb)}>Save</button>
+          <button onClick={() => api().openDownload("tmdb")}>Get a key…</button>
+        </div>
+        <h3>Game details</h3>
+        <p className="muted small">Optional. IGDB uses a free Twitch developer client ID and secret. ScreenScraper developer credentials are not bundled, so you can enter a title and box art by hand. Off by default.</p>
+        <div className="row">
+          <input type="password" autoComplete="off" placeholder="IGDB / Twitch client ID" value={igdbId} onChange={(e) => setIgdbId(e.target.value)} />
+          <button disabled={!igdbId.trim()} onClick={() => void save("igdbClientId", igdbId)}>Save</button>
+        </div>
+        <div className="row">
+          <input type="password" autoComplete="off" placeholder="IGDB / Twitch client secret" value={igdbSecret} onChange={(e) => setIgdbSecret(e.target.value)} />
+          <button disabled={!igdbSecret.trim()} onClick={() => void save("igdbClientSecret", igdbSecret)}>Save</button>
+          <button onClick={() => api().openDownload("igdb")}>Twitch console…</button>
+        </div>
+        <h3>Games folder and chdman</h3>
+        <div className="row">
+          <input readOnly value={settings.gamesDir} />
+          <button onClick={async () => { const f = await api().chooseFolder(); if (f) onPatch({ gamesDir: f }); }}>Choose…</button>
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={settings.compressToChd} onChange={(e) => onPatch({ compressToChd: e.target.checked })} />
+          Compress CD/DVD images to CHD with the bundled chdman
+        </label>
+        <p className="muted small">chdman comes from MAME and is included with its licences. DolphinTool (for RVZ) and all emulators and BIOS files are not bundled.</p>
+        <div className="row">
+          <button className="primary" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,4 +1,20 @@
+import type { SecretId } from "./secrets";
+import type { EmulatorId, GameEntry, GamePlatform } from "./games";
+import type { GameHit } from "./gameMeta";
+import type { MovieDetails, MovieHit } from "./movieMeta";
 import type { DiscInfo, DriveInfo, JobState, MainTitlePick, MkvInfo, Settings, ToolStatus } from "./types";
+export interface GameJobState {
+  stage: string;
+  percent: number;
+  stageLabel: string;
+  title?: string;
+  outputs: string[];
+  error?: string;
+  warnings: string[];
+  startedAt?: number;
+  entry?: import("./games").GameEntry;
+}
+
 
 export interface AppInfo {
   version: string;
@@ -18,7 +34,15 @@ export interface DiscRead {
   pick: MainTitlePick;
 }
 
-export interface StartJobArgs {
+export interface MovieMetaPayload {
+  movieTitle?: string;
+  movieYear?: number;
+  posterFile?: string;
+  posterUrl?: string;
+  usePlexLayout?: boolean;
+}
+
+export interface StartJobArgs extends MovieMetaPayload {
   driveIndex: number;
   titleIndex: number;
   movieName: string;
@@ -26,14 +50,53 @@ export interface StartJobArgs {
 
 export interface StartShrinkArgs {
   paths: string[];
+  movies?: Record<string, MovieMetaPayload>;
 }
+
+export interface SecretStatus {
+  available: boolean;
+  keys: Record<SecretId, boolean>;
+}
+
+export interface GameStartArgs {
+  platform: GamePlatform;
+  name: string;
+  source: string;
+  mode: "rip-iso" | "rip-raw" | "import";
+  inPlace?: boolean;
+  compressToChd?: boolean;
+  convertRvz?: boolean;
+  year?: number;
+  overview?: string;
+  posterFile?: string;
+  posterUrl?: string;
+}
+
+export interface OpticalDrive {
+  id: string;
+  letter?: string;
+  path: string;
+  name: string;
+  media?: string;
+}
+
+export interface EmulatorStatus {
+  id: EmulatorId;
+  label: string;
+  officialUrl: string;
+  found: boolean;
+  path?: string;
+}
+
+export type BrowseKind = "makemkv" | "handbrake" | "chdman" | "dolphinTool" | EmulatorId;
+export type DownloadKind = "makemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | EmulatorId;
 
 export interface SpindleApi {
   info(): Promise<AppInfo>;
   detectTools(): Promise<ToolReport>;
   keepAllTracks(): Promise<{ ok: boolean; backup?: string; error?: string }>;
-  browseTool(kind: "makemkv" | "handbrake"): Promise<ToolReport | null>;
-  openDownload(kind: "makemkv" | "handbrake" | "nvidia"): Promise<void>;
+  browseTool(kind: BrowseKind): Promise<ToolReport | null>;
+  openDownload(kind: DownloadKind): Promise<void>;
   listDrives(): Promise<{ drives: DriveInfo[]; error?: string }>;
   readDisc(driveIndex: number): Promise<DiscRead & { error?: string }>;
   getSettings(): Promise<Settings>;
@@ -46,8 +109,25 @@ export interface SpindleApi {
   cancelJob(): Promise<void>;
   reveal(path: string): Promise<void>;
   eject(driveIndex: number): Promise<boolean>;
-  /** Resolve a dropped File to a path. Returns "" if it isn't available. */
   pathForFile(file: File): string;
   onJobState(cb: (s: JobState) => void): () => void;
   onLog(cb: (line: string) => void): () => void;
+  secretStatus(): Promise<SecretStatus>;
+  setSecret(id: SecretId, value: string): Promise<{ ok: boolean; error?: string }>;
+  searchMovies(query: string, year?: number, durationSec?: number): Promise<{ hits: MovieHit[]; error?: string }>;
+  loadMovie(id: number, durationSec?: number): Promise<{ movie?: MovieDetails; posterFile?: string; error?: string }>;
+  listGames(): Promise<GameEntry[]>;
+  removeGame(id: string): Promise<boolean>;
+  updateGame(id: string, patch: Partial<GameEntry>): Promise<GameEntry | null>;
+  importDat(): Promise<{ ok: boolean; name?: string; version?: string; games?: number; error?: string }>;
+  listDats(): Promise<{ name: string; version?: string; games: number; file: string }[]>;
+  searchGameMeta(query: string, platform?: GamePlatform): Promise<{ hits: GameHit[]; error?: string }>;
+  listOpticalDrives(): Promise<{ drives: OpticalDrive[]; error?: string }>;
+  pickGameFiles(): Promise<string[] | null>;
+  startGameJob(args: GameStartArgs): Promise<{ ok: boolean; error?: string }>;
+  cancelGameJob(): Promise<void>;
+  listEmulators(): Promise<EmulatorStatus[]>;
+  launchGame(id: string, emulatorId?: EmulatorId): Promise<{ ok: boolean; error?: string }>;
+  onGameJobState(cb: (s: GameJobState) => void): () => void;
 }
+
