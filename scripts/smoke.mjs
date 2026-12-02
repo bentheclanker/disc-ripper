@@ -10,7 +10,8 @@ const userData = path.join(tmp, "ud");
 const out = path.join(tmp, "out");
 fs.mkdirSync(userData, { recursive: true });
 fs.writeFileSync(path.join(userData, "settings.json"), JSON.stringify({
-  acknowledgedNotice: true, outputDir: out, preset: "nvenc_h265_quality", ejectWhenDone: false,
+  acknowledgedNotice: true, outputDir: out, ejectWhenDone: false, shrinkAfterRip: true,
+  sizePreset: "balanced", encoder: "nvenc_h265", quality: 24, audioMode: "copy",
   makemkvPath: path.join(root, "tests/fake/makemkvcon"), handbrakePath: path.join(root, "tests/fake/HandBrakeCLI"),
 }));
 const click = (t) => `(async()=>{const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim().startsWith(${JSON.stringify(t)})); if(!b) throw new Error('no button ${t}'); b.click(); await new Promise(r=>setTimeout(r,1500));})()`;
@@ -21,8 +22,8 @@ const steps = [
   { js: click("Read disc") },
   { wait: 800 },
   { js: `(async()=>{ const t=document.body.innerText; if(!t.includes('Main movie found')) throw new Error('main movie not found: '+t.slice(0,300)); })()` },
-  { js: click("Rip movie") },
-  { wait: 3500 },
+  { js: click("Rip and shrink") },
+  { wait: 6000 },
   { js: `(async()=>{ const t=document.body.innerText; if(!t.includes('Done:')) throw new Error('job not done: '+t.slice(0,600)); })()` },
   { shot: path.join(tmp, "smoke.png") },
 ];

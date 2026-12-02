@@ -1,8 +1,8 @@
 {
   "name": "spindle",
   "productName": "Spindle",
-  "version": "0.1.0",
-  "description": "Spindle: a Windows front end for MakeMKV and HandBrakeCLI that finds a DVD's main movie and saves it as MKV with every audio and subtitle track, with optional NVIDIA NVENC re-encoding. No decryption code included.",
+  "version": "0.2.0",
+  "description": "Spindle: a Windows front end for MakeMKV and HandBrakeCLI that finds a DVD's main movie and saves it as MKV with every audio and subtitle track, and can shrink a movie from the disc or from an existing MKV with NVIDIA NVENC. No decryption code included.",
   "author": {
     "name": "bentheclanker",
     "email": "bentheclanker@users.noreply.github.com"

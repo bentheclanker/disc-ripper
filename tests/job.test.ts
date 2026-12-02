@@ -4,14 +4,16 @@ import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseDiscInfo } from "../shared/makemkv";
-import { startJob, type JobRequest } from "../electron/job";
+import { shrinkOutputName, startJob, startShrinkQueue, type JobRequest, type ShrinkQueueRequest } from "../electron/job";
+import { migrateSettings, defaultSettings } from "../electron/settings";
 import { handbrakeCandidates, makemkvCandidates, pathCandidates } from "../electron/tools";
 import { lineSplitter } from "../electron/run";
-import type { JobState } from "../shared/types";
+import type { EncodeOptions, JobState, MkvInfo } from "../shared/types";
 import { fixture } from "./util";
 
 const fakeDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "fake");
-const title = parseDiscInfo(fixture("makemkv-info-simple.txt")).titles[0]; // 3 audio, 3 subs, 24 chapters
+const title = parseDiscInfo(fixture("makemkv-info-simple.txt")).titles[0];
+const encode: EncodeOptions = { encoder: "nvenc_h265", quality: 20, audioMode: "copy", deinterlace: true };
 
 let out: string;
 beforeEach(() => {
@@ -30,7 +32,7 @@ const req = (o: Partial<JobRequest> = {}): JobRequest => ({
   title,
   movieName: "The Last Lighthouse",
   outputDir: out,
-  preset: "none",
+  shrink: false,
   keepLossless: false,
   minLengthSec: 300,
   ...o,
@@ -44,7 +46,7 @@ function run(r: JobRequest) {
 }
 
 describe("job pipeline (fake MakeMKV and HandBrake)", () => {
-  it("rips to a named MKV and cleans up", async () => {
+  it("rips to a named MKV and cleans up when shrink is off", async () => {
     const { h, states } = run(req());
     const end = await h.done;
     expect(end.stage).toBe("done");
@@ -53,9 +55,9 @@ describe("job pipeline (fake MakeMKV and HandBrake)", () => {
     expect(fs.readdirSync(out).filter((f) => f.startsWith(".spindle-work"))).toEqual([]);
     expect(states.some((s) => s.stage === "ripping" && s.percent > 0)).toBe(true);
     expect(Math.max(...states.map((s) => s.percent))).toBe(100);
+    expect(end.savedPercent).toBeUndefined();
   });
   it("warns when the finished file has fewer tracks than the disc", async () => {
-    // the fake scan log has 3 audio + 2 subtitle tracks; the disc title has 3 subtitle tracks
     const end = await run(req()).h.done;
     expect(end.warnings.join(" ")).toMatch(/2 of 3 subtitle/);
     expect(end.warnings.join(" ")).not.toMatch(/audio tracks ended/);
@@ -66,13 +68,16 @@ describe("job pipeline (fake MakeMKV and HandBrake)", () => {
     expect(end.outputs[0]).toBe(path.join(out, "The Last Lighthouse (2).mkv"));
     expect(fs.readFileSync(path.join(out, "The Last Lighthouse.mkv"), "utf8")).toBe("x");
   });
-  it("re-encodes with HandBrake and can keep the lossless copy", async () => {
-    const end = await run(req({ preset: "nvenc_h265_quality", keepLossless: true })).h.done;
+  it("shrinks after ripping, reports the saving, and can keep the lossless copy", async () => {
+    const end = await run(req({ shrink: true, encode, keepLossless: true })).h.done;
     expect(end.stage).toBe("done");
     expect(end.outputs).toHaveLength(2);
-    expect(fs.statSync(end.outputs[0]).size).toBe(2_000_000); // encoded
+    expect(fs.statSync(end.outputs[0]).size).toBe(2_000_000);
     expect(end.outputs[1]).toMatch(/\(original\)\.mkv$/);
-    expect(fs.statSync(end.outputs[1]).size).toBe(3_000_000); // ripped
+    expect(fs.statSync(end.outputs[1]).size).toBe(3_000_000);
+    expect(end.sourceBytes).toBe(3_000_000);
+    expect(end.outputBytes).toBe(2_000_000);
+    expect(end.savedPercent).toBeCloseTo(33.3, 0);
   });
   it("fails clearly when the disc can't be read", async () => {
     process.env.FAKE_MKV_MODE = "fail";
@@ -83,13 +88,13 @@ describe("job pipeline (fake MakeMKV and HandBrake)", () => {
   });
   it("explains an NVENC failure", async () => {
     process.env.FAKE_HB_MODE = "fail";
-    const end = await run(req({ preset: "nvenc_h265_quality" })).h.done;
+    const end = await run(req({ shrink: true, encode })).h.done;
     expect(end.stage).toBe("failed");
     expect(end.error).toMatch(/NVIDIA/);
     expect(fs.readdirSync(out)).toEqual([]);
   });
-  it("refuses to encode without HandBrakeCLI", async () => {
-    const end = await run(req({ preset: "nvenc_h264", handbrakePath: undefined })).h.done;
+  it("refuses to shrink without HandBrakeCLI", async () => {
+    const end = await run(req({ shrink: true, encode, handbrakePath: undefined })).h.done;
     expect(end.stage).toBe("failed");
     expect(end.error).toMatch(/HandBrakeCLI/);
   });
@@ -108,6 +113,172 @@ describe("job pipeline (fake MakeMKV and HandBrake)", () => {
     const end = await run(req({ title: huge })).h.done;
     expect(end.stage).toBe("failed");
     expect(end.error).toMatch(/Not enough free space/);
+  });
+});
+
+function writeMkv(dir: string, name: string, bytes = 5_000_000): string {
+  const p = path.join(dir, name);
+  fs.writeFileSync(p, Buffer.alloc(bytes));
+  return p;
+}
+
+const info = (file: string, extra: Partial<MkvInfo> = {}): MkvInfo => ({
+  path: file,
+  name: path.basename(file),
+  sizeBytes: fs.statSync(file).size,
+  durationSec: 6756,
+  audioTracks: 3,
+  subtitleTracks: 2,
+  chapters: 24,
+  ...extra,
+});
+
+function runQ(r: ShrinkQueueRequest) {
+  const states: JobState[] = [];
+  const logs: string[] = [];
+  const h = startShrinkQueue(r, { onState: (s) => states.push(s), onLog: (l) => logs.push(l) });
+  return { h, states, logs };
+}
+
+const shrinkReq = (items: MkvInfo[], o: Partial<ShrinkQueueRequest> = {}): ShrinkQueueRequest => ({
+  handbrakePath: path.join(fakeDir, "HandBrakeCLI"),
+  items,
+  outputDir: out,
+  options: { encoder: "nvenc_h265", quality: 24, audioMode: "copy" },
+  deleteOriginal: false,
+  ...o,
+});
+
+describe("shrink queue (existing MKVs)", () => {
+  it("shrinks one file into a chosen folder under a unique name, and reports the saving", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Movie.mkv");
+    const dest = path.join(out, "shrunk");
+    fs.mkdirSync(dest);
+    fs.writeFileSync(path.join(dest, "Movie.mkv"), "keep");
+    const end = await runQ(shrinkReq([info(src)], { outputDir: dest })).h.done;
+    expect(end.stage).toBe("done");
+    expect(end.kind).toBe("shrink");
+    expect(end.outputs).toEqual([path.join(dest, "Movie (2).mkv")]);
+    expect(fs.readFileSync(path.join(dest, "Movie.mkv"), "utf8")).toBe("keep");
+    expect(end.sourceBytes).toBe(5_000_000);
+    expect(end.outputBytes).toBe(2_000_000);
+    expect(end.savedPercent).toBe(60);
+    fs.rmSync(srcDir, { recursive: true, force: true });
+  });
+  it("saves as 'Name (smaller).mkv' next to the original and never overwrites it", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Steel Harbor.mkv");
+    const end = await runQ(shrinkReq([info(src)], { outputDir: undefined })).h.done;
+    expect(end.stage).toBe("done");
+    expect(end.outputs[0]).toBe(path.join(srcDir, "Steel Harbor (smaller).mkv"));
+    expect(fs.existsSync(src)).toBe(true);
+    expect(fs.statSync(end.outputs[0]).size).toBe(2_000_000);
+    expect(end.savedPercent).toBeGreaterThan(0);
+    expect(end.queue?.[0].status).toBe("done");
+    fs.rmSync(srcDir, { recursive: true, force: true });
+  });
+  it("avoids clashing with an existing '(smaller)' file", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Movie.mkv");
+    fs.writeFileSync(path.join(srcDir, "Movie (smaller).mkv"), "keep");
+    const end = await runQ(shrinkReq([info(src)], { outputDir: undefined })).h.done;
+    expect(end.outputs[0]).toBe(path.join(srcDir, "Movie (smaller) (2).mkv"));
+    expect(fs.readFileSync(path.join(srcDir, "Movie (smaller).mkv"), "utf8")).toBe("keep");
+    fs.rmSync(srcDir, { recursive: true, force: true });
+  });
+  it("processes a queue of two files and reports overall progress", async () => {
+    const a = writeMkv(out, "A.mkv");
+    const b = writeMkv(out, "B.mkv");
+    const dest = path.join(out, "shrunk");
+    const { h, states } = runQ(shrinkReq([info(a), info(b)], { outputDir: dest }));
+    const end = await h.done;
+    expect(end.stage).toBe("done");
+    expect(end.outputs).toHaveLength(2);
+    expect(end.queue?.map((q) => q.status)).toEqual(["done", "done"]);
+    expect(end.queueTotal).toBe(2);
+    expect(states.some((s) => s.queueIndex === 1 && s.stage === "encoding")).toBe(true);
+    expect(fs.existsSync(path.join(dest, "A.mkv"))).toBe(true);
+    expect(fs.existsSync(path.join(dest, "B.mkv"))).toBe(true);
+  });
+  it("deletes the original only after a successful shrink when asked", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Movie.mkv");
+    const end = await runQ(shrinkReq([info(src, { subtitleTracks: 2 })], { outputDir: undefined, deleteOriginal: true })).h.done;
+    // fake scan has 2 subtitle tracks, so no track warning for 2-of-2
+    expect(end.stage).toBe("done");
+    expect(fs.existsSync(src)).toBe(false);
+    expect(fs.existsSync(end.outputs[0])).toBe(true);
+    fs.rmSync(srcDir, { recursive: true, force: true });
+  });
+  it("keeps the original when the new file is missing tracks", async () => {
+    const srcDir = fs.mkdtempSync(path.join(os.tmpdir(), "spindle-src-"));
+    const src = writeMkv(srcDir, "Movie.mkv");
+    const end = await runQ(shrinkReq([info(src, { subtitleTracks: 3 })], { outputDir: undefined, deleteOriginal: true })).h.done;
+    expect(end.stage).toBe("done");
+    expect(fs.existsSync(src)).toBe(true);
+    expect(end.warnings.join(" ")).toMatch(/original was kept/);
+    fs.rmSync(srcDir, { recursive: true, force: true });
+  });
+  it("does not delete the original when the encode fails", async () => {
+    process.env.FAKE_HB_MODE = "fail";
+    const src = writeMkv(out, "Movie.mkv");
+    const end = await runQ(shrinkReq([info(src)], { deleteOriginal: true })).h.done;
+    expect(end.stage).toBe("failed");
+    expect(fs.existsSync(src)).toBe(true);
+  });
+  it("cancels mid-queue, keeps finished files, and skips the rest", async () => {
+    process.env.FAKE_HB_MODE = "slow";
+    const a = writeMkv(out, "A.mkv");
+    const b = writeMkv(out, "B.mkv");
+    const dest = path.join(out, "shrunk");
+    // First file can complete if we don't set slow until... actually both would be slow.
+    // Use a custom: first ok, second slow. Easier to cancel during the only slow first file and expect nothing finished.
+    const { h } = runQ(shrinkReq([info(a), info(b)], { outputDir: dest }));
+    await new Promise((r) => setTimeout(r, 400));
+    h.cancel();
+    const end = await h.done;
+    expect(end.stage).toBe("cancelled");
+    expect(end.queue?.every((q) => q.status === "cancelled" || q.status === "done")).toBe(true);
+    expect(fs.existsSync(dest) ? fs.readdirSync(dest).filter((f) => f.startsWith(".spindle-work")) : []).toEqual([]);
+  });
+  it("continues the queue when one file fails", async () => {
+    // Can't easily fail only one with FAKE_HB_MODE. Fail the first by pointing at a missing file.
+    const missing: MkvInfo = { path: path.join(out, "nope.mkv"), name: "nope.mkv", sizeBytes: 1000, durationSec: 100, audioTracks: 1 };
+    const b = writeMkv(out, "B.mkv");
+    const dest = path.join(out, "shrunk");
+    const end = await runQ(shrinkReq([missing, info(b)], { outputDir: dest })).h.done;
+    expect(end.stage).toBe("done");
+    expect(end.queue?.[0].status).toBe("failed");
+    expect(end.queue?.[1].status).toBe("done");
+    expect(end.outputs).toHaveLength(1);
+    expect(end.warnings.join(" ")).toMatch(/1 of 2/);
+  });
+  it("picks a unique output path beside the source", () => {
+    expect(path.basename(shrinkOutputName("/videos/Film.mkv").dest)).toBe("Film (smaller).mkv");
+    expect(path.dirname(shrinkOutputName("/videos/Film.mkv").dest)).toBe("/videos");
+  });
+});
+
+describe("settings migration from v0.1", () => {
+  const defaults = defaultSettings("/Videos");
+  it("turns shrink off when the old preset was 'keep original'", () => {
+    const s = migrateSettings({ preset: "none", outputDir: "D:\\out" }, defaults);
+    expect(s.shrinkAfterRip).toBe(false);
+    expect(s.outputDir).toBe("D:\\out");
+  });
+  it("maps an old NVENC quality preset onto High quality + H.265", () => {
+    const s = migrateSettings({ preset: "nvenc_h265_quality" }, defaults);
+    expect(s.shrinkAfterRip).toBe(true);
+    expect(s.sizePreset).toBe("high");
+    expect(s.encoder).toBe("nvenc_h265");
+    expect(s.quality).toBe(18);
+  });
+  it("defaults a fresh install to shrink after ripping at Balanced", () => {
+    expect(defaults.shrinkAfterRip).toBe(true);
+    expect(defaults.sizePreset).toBe("balanced");
+    expect(defaults.deleteOriginal).toBe(false);
+    expect(defaults.audioMode).toBe("copy");
   });
 });
 

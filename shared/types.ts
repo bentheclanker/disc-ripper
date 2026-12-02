@@ -3,39 +3,39 @@ export type StreamKind = "video" | "audio" | "subtitle" | "other";
 export interface StreamInfo {
   index: number;
   kind: StreamKind;
-  codec?: string; // short codec name, e.g. "DD", "Mpeg2"
-  codecId?: string; // e.g. "A_AC3"
+  codec?: string;
+  codecId?: string;
   langCode?: string;
   langName?: string;
   channels?: number;
-  description?: string; // e.g. "Surround 5.1"
+  description?: string;
   resolution?: string;
   aspect?: string;
   frameRate?: string;
 }
 
 export interface TitleInfo {
-  index: number; // makemkv title index (used for `mkv disc:N <index>`)
+  index: number;
   name?: string;
-  sourceTitleId?: string; // TINFO 24, the DVD's own title number
+  sourceTitleId?: string;
   durationText: string;
   durationSec: number;
   chapters: number;
   sizeText?: string;
   sizeBytes?: number;
   segmentCount?: number;
-  segmentMap?: string; // TINFO 26, e.g. "1-25" or "3,1,2"
-  outputFile?: string; // TINFO 27
-  angle?: string; // TINFO 15
+  segmentMap?: string;
+  outputFile?: string;
+  angle?: string;
   streams: StreamInfo[];
 }
 
 export interface DriveInfo {
-  index: number; // makemkv drive index (disc:N)
+  index: number;
   state: "empty" | "open" | "inserted" | "loading" | "unknown";
   driveName: string;
   discName: string;
-  device: string; // "E:" on Windows, "/dev/sr0" on Linux
+  device: string;
   isDvd?: boolean;
   isBluray?: boolean;
 }
@@ -47,9 +47,9 @@ export interface RobotMessage {
 }
 
 export interface DiscInfo {
-  discType?: string; // "DVD disc"
-  name?: string; // CINFO 2
-  volumeName?: string; // CINFO 32
+  discType?: string;
+  name?: string;
+  volumeName?: string;
   langName?: string;
   titles: TitleInfo[];
   messages: RobotMessage[];
@@ -72,16 +72,24 @@ export interface MainTitlePick {
   scores: TitleScore[];
 }
 
-export type EncodePresetId = "none" | "nvenc_h265_quality" | "nvenc_h265_fast" | "nvenc_h264" | "nvenc_av1" | "x265_cpu";
+export type SizePresetId = "small" | "balanced" | "high" | "custom";
+export type EncoderId = "nvenc_h265" | "nvenc_h264" | "nvenc_av1" | "x265";
+export type AudioMode = "copy" | "aac" | "opus";
 
-export interface EncodePreset {
-  id: EncodePresetId;
-  label: string;
-  detail: string;
-  encoder?: string;
-  quality?: number;
-  speed?: string;
-  needsNvenc?: boolean;
+export interface EncodeOptions {
+  encoder: EncoderId;
+  quality: number;
+  /** When set, use average bitrate aimed at this total file size instead of constant quality. */
+  targetSizeBytes?: number;
+  /** Needed to turn a target size into a video bitrate. */
+  durationSec?: number;
+  audioMode: AudioMode;
+  /** Number of audio tracks, used to budget bitrate and estimate size. */
+  audioTracks?: number;
+  /** Known audio bitrates in bits/s (one per track) when copying. */
+  audioBitrates?: number[];
+  /** Apply comb detect / decomb (typical for a DVD rip). */
+  deinterlace?: boolean;
 }
 
 export interface ToolStatus {
@@ -95,21 +103,48 @@ export interface Settings {
   outputDir: string;
   makemkvPath?: string;
   handbrakePath?: string;
-  preset: EncodePresetId;
-  keepLossless: boolean;
   ejectWhenDone: boolean;
   minLengthSec: number;
   acknowledgedNotice: boolean;
+  /** Shrink the movie after ripping from the disc. On by default. */
+  shrinkAfterRip: boolean;
+  /** Keep the lossless MakeMKV file as well as the shrunk one. */
+  keepLossless: boolean;
+  sizePreset: SizePresetId;
+  encoder: EncoderId;
+  quality: number;
+  /** Target size in GB for the Custom preset. Empty/undefined = use the quality slider. */
+  targetSizeGb?: number | null;
+  audioMode: AudioMode;
+  /** Where shrunk MKVs are saved. Empty/undefined = beside the original. */
+  shrinkOutputDir?: string | null;
+  /** Permanently delete the source MKV after a successful shrink. Off by default. */
+  deleteOriginal: boolean;
 }
 
+export type JobKind = "rip" | "shrink";
 export type JobStage = "idle" | "ripping" | "encoding" | "finishing" | "done" | "failed" | "cancelled";
+export type QueueStatus = "waiting" | "encoding" | "done" | "failed" | "cancelled";
+
+export interface QueueItemState {
+  path: string;
+  name: string;
+  status: QueueStatus;
+  sourceBytes: number;
+  outputBytes?: number;
+  outputPath?: string;
+  savedPercent?: number;
+  error?: string;
+}
 
 export interface JobState {
   stage: JobStage;
+  kind?: JobKind;
   title?: number;
   movieName?: string;
-  percent: number; // overall 0-100
-  stagePercent: number; // 0-100
+  currentFile?: string;
+  percent: number;
+  stagePercent: number;
   stageLabel: string;
   fps?: number;
   eta?: string;
@@ -117,4 +152,26 @@ export interface JobState {
   error?: string;
   warnings: string[];
   startedAt?: number;
+  sourceBytes?: number;
+  outputBytes?: number;
+  savedPercent?: number;
+  queueIndex?: number;
+  queueTotal?: number;
+  queue?: QueueItemState[];
+}
+
+export interface MkvInfo {
+  path: string;
+  name: string;
+  sizeBytes: number;
+  durationSec?: number;
+  width?: number;
+  height?: number;
+  displayWidth?: number;
+  fps?: number;
+  audioTracks?: number;
+  subtitleTracks?: number;
+  chapters?: number;
+  audioBitrates?: number[];
+  error?: string;
 }

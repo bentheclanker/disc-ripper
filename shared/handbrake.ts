@@ -1,81 +1,45 @@
-import type { EncodePreset, EncodePresetId } from "./types";
+import { audioBitsPerSec, encoderPreset, videoBitrateForTarget } from "./size";
+import type { EncodeOptions, EncoderId } from "./types";
+import { parseDuration } from "./duration";
 
-export const PRESETS: EncodePreset[] = [
-  { id: "none", label: "Keep original (no re-encode)", detail: "Fastest. Lossless copy of the disc video, about 4-8 GB per movie." },
-  {
-    id: "nvenc_h265_quality",
-    label: "H.265 NVENC, high quality",
-    detail: "NVIDIA GPU. About 1-2 GB, very close to the original.",
-    encoder: "nvenc_h265",
-    quality: 20,
-    speed: "slow",
-    needsNvenc: true,
-  },
-  {
-    id: "nvenc_h265_fast",
-    label: "H.265 NVENC, fast",
-    detail: "NVIDIA GPU. Quicker and a bit smaller, slightly softer.",
-    encoder: "nvenc_h265",
-    quality: 24,
-    speed: "fast",
-    needsNvenc: true,
-  },
-  {
-    id: "nvenc_h264",
-    label: "H.264 NVENC, plays anywhere",
-    detail: "NVIDIA GPU. Widest compatibility with old TVs and devices.",
-    encoder: "nvenc_h264",
-    quality: 21,
-    speed: "slow",
-    needsNvenc: true,
-  },
-  {
-    id: "nvenc_av1",
-    label: "AV1 NVENC, smallest",
-    detail: "RTX 40/50 series only. Smallest files, newer players needed.",
-    encoder: "nvenc_av1",
-    quality: 30,
-    speed: "slow",
-    needsNvenc: true,
-  },
-  {
-    id: "x265_cpu",
-    label: "H.265 on CPU (no GPU)",
-    detail: "Fallback when NVENC isn't available. Much slower.",
-    encoder: "x265",
-    quality: 20,
-    speed: "medium",
-  },
-];
+export type { EncodeOptions } from "./types";
 
-export function presetById(id: EncodePresetId): EncodePreset {
-  return PRESETS.find((p) => p.id === id) || PRESETS[0];
-}
+const AUDIO_COPY_MASK = "ac3,eac3,dts,dtshd,truehd,aac,mp2,mp3,flac,opus";
 
 /**
- * HandBrakeCLI arguments that re-encode video only, and keep every audio
- * track (passed through untouched where MKV allows), every subtitle track
- * (not burned in) and chapter markers.
+ * HandBrakeCLI arguments that re-encode video, keep every subtitle track
+ * (not burned in) and chapter markers, and either copy or re-encode every
+ * audio track.
  */
-export function handbrakeArgs(input: string, output: string, preset: EncodePreset): string[] {
-  if (!preset.encoder) throw new Error("This preset does not re-encode");
-  return [
+export function handbrakeArgs(input: string, output: string, opts: EncodeOptions): string[] {
+  if (!opts.encoder) throw new Error("No video encoder was chosen");
+  const args = [
     "-i", input,
     "-o", output,
     "--format", "av_mkv",
     "--markers",
-    "--encoder", preset.encoder,
-    "--encoder-preset", preset.speed || "medium",
-    "--quality", String(preset.quality ?? 22),
-    "--comb-detect", "--decomb", // most DVDs are interlaced or telecined
-    "--all-audio",
-    "--aencoder", "copy",
-    "--audio-copy-mask", "ac3,eac3,dts,dtshd,truehd,aac,mp2,mp3,flac,opus",
-    "--audio-fallback", "ac3",
-    "--all-subtitles",
-    "--subtitle-burned=none",
-    "--subtitle-default=none",
+    "--encoder", opts.encoder,
+    "--encoder-preset", encoderPreset(opts.encoder, opts.quality),
   ];
+  if (opts.targetSizeBytes && opts.targetSizeBytes > 0 && (opts.durationSec || 0) > 0) {
+    const kbps = videoBitrateForTarget(opts.targetSizeBytes, opts.durationSec!, audioBitsPerSec(opts));
+    args.push("--vb", String(kbps));
+  } else {
+    args.push("--quality", String(opts.quality ?? 24));
+  }
+  if (opts.deinterlace) args.push("--comb-detect", "--decomb");
+  args.push("--all-audio");
+  if (opts.audioMode === "aac") args.push("--aencoder", "av_aac", "--ab", "192", "--mixdown", "stereo");
+  else if (opts.audioMode === "opus") args.push("--aencoder", "opus", "--ab", "128", "--mixdown", "stereo");
+  else {
+    args.push("--aencoder", "copy", "--audio-copy-mask", AUDIO_COPY_MASK, "--audio-fallback", "ac3");
+  }
+  args.push("--all-subtitles", "--subtitle-burned=none", "--subtitle-default=none");
+  return args;
+}
+
+export function isNvencEncoder(id: EncoderId): boolean {
+  return id.startsWith("nvenc_");
 }
 
 export interface HbProgress {
@@ -136,16 +100,29 @@ export interface ScanCounts {
   chapters: number;
 }
 
+export interface ScanDetails extends ScanCounts {
+  durationSec: number;
+  width?: number;
+  height?: number;
+  displayWidth?: number;
+  fps?: number;
+  audioBitrates: number[];
+}
+
+function firstTitleBody(raw: string): string {
+  const log = raw.replace(/\r/g, "");
+  const titleStart = log.search(/^\+ title \d+:/m);
+  const body = titleStart >= 0 ? log.slice(titleStart) : log;
+  const next = body.slice(1).search(/^\+ title \d+:/m);
+  return next >= 0 ? body.slice(0, next + 1) : body;
+}
+
 /**
  * Count audio tracks, subtitle tracks and chapters in the first title of a
  * `HandBrakeCLI --scan` log (used to double-check a finished MKV).
  */
 export function parseScanCounts(raw: string): ScanCounts {
-  const log = raw.replace(/\r/g, "");
-  const titleStart = log.search(/^\+ title \d+:/m);
-  const body = titleStart >= 0 ? log.slice(titleStart) : log;
-  const next = body.slice(1).search(/^\+ title \d+:/m);
-  const t = next >= 0 ? body.slice(0, next + 1) : body;
+  const t = firstTitleBody(raw);
   const section = (name: string) => {
     const m = new RegExp(`^  \\+ ${name}:\\s*\\n((?:    .*\\n?)*)`, "m").exec(t);
     return m ? m[1] : "";
@@ -153,4 +130,31 @@ export function parseScanCounts(raw: string): ScanCounts {
   const items = (txt: string) => txt.split("\n").filter((l) => /^    \+ \d+, /.test(l)).length;
   const chapters = (/^  \+ chapters:\s*\n((?:    .*\n?)*)/m.exec(t)?.[1] ?? "").split("\n").filter((l) => /^    \+ \d+: duration/.test(l)).length;
   return { audio: items(section("audio tracks")), subtitles: items(section("subtitle tracks")), chapters };
+}
+
+/** Duration, size, fps and track bitrates from a `HandBrakeCLI --scan` log. */
+export function parseScanDetails(raw: string): ScanDetails {
+  const t = firstTitleBody(raw);
+  const counts = parseScanCounts(raw);
+  const durationText = /^  \+ duration:\s*(\S+)/m.exec(t)?.[1];
+  const size = /^  \+ size:\s*(\d+)x(\d+),.*?display aspect:\s*([\d.]+),?\s*([\d.]+)?\s*fps/m.exec(t);
+  const audioSection = /^  \+ audio tracks:\s*\n((?:    .*\n?)*)/m.exec(t)?.[1] ?? "";
+  const audioBitrates: number[] = [];
+  for (const line of audioSection.split("\n")) {
+    const bps = /(\d+)\s*bps/.exec(line);
+    if (/^    \+ \d+, /.test(line)) audioBitrates.push(bps ? +bps[1] : 0);
+  }
+  const width = size ? +size[1] : undefined;
+  const height = size ? +size[2] : undefined;
+  const aspect = size ? +size[3] : undefined;
+  const displayWidth = width && height && aspect ? Math.round(height * aspect) : width;
+  return {
+    ...counts,
+    durationSec: parseDuration(durationText),
+    width,
+    height,
+    displayWidth,
+    fps: size && size[4] ? +size[4] : undefined,
+    audioBitrates,
+  };
 }

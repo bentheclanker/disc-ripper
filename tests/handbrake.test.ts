@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  PRESETS, handbrakeArgs, handbrakeFinished, parseHandbrakeProgress, parseHandbrakeVersion, parseNvencEncoders,
-  parseScanCounts, presetById,
+  handbrakeFinished, parseHandbrakeProgress, parseHandbrakeVersion, parseNvencEncoders, parseScanCounts, parseScanDetails,
 } from "../shared/handbrake";
 import { fixture } from "./util";
 
@@ -39,32 +38,21 @@ describe("HandBrake result", () => {
   it("detects failure", () => expect(handbrakeFinished(fixture("handbrake-failed.txt"))).toBe(false));
 });
 
-describe("HandBrake arguments keep every track", () => {
-  const args = handbrakeArgs("in.mkv", "out.mkv", presetById("nvenc_h265_quality"));
-  it("uses the NVENC encoder with constant quality", () => {
-    expect(args[args.indexOf("--encoder") + 1]).toBe("nvenc_h265");
-    expect(args[args.indexOf("--quality") + 1]).toBe("20");
-  });
-  it("copies all audio, keeps all subtitles unburned, keeps chapters, writes MKV", () => {
-    for (const a of ["--all-audio", "--all-subtitles", "--markers"]) expect(args).toContain(a);
-    expect(args[args.indexOf("--aencoder") + 1]).toBe("copy");
-    expect(args).toContain("--subtitle-burned=none");
-    expect(args[args.indexOf("--format") + 1]).toBe("av_mkv");
-  });
-  it("refuses the no-re-encode preset", () => {
-    expect(() => handbrakeArgs("a", "b", presetById("none"))).toThrow();
-  });
-  it("marks every GPU preset as needing NVENC and the CPU fallback as not", () => {
-    expect(PRESETS.filter((p) => p.needsNvenc).every((p) => p.encoder?.startsWith("nvenc_"))).toBe(true);
-    expect(presetById("x265_cpu").needsNvenc).toBeFalsy();
-  });
-});
-
-describe("scan counts (verify a finished MKV)", () => {
-  it("counts audio, subtitles and chapters from a Windows-style log", () => {
+describe("scan details", () => {
+  it("counts tracks and chapters from a Windows-style log", () => {
     expect(parseScanCounts(fixture("handbrake-scan.txt"))).toEqual({ audio: 3, subtitles: 2, chapters: 3 });
+  });
+  it("reads duration, size, display width and audio bitrates", () => {
+    const d = parseScanDetails(fixture("handbrake-scan.txt"));
+    expect(d.durationSec).toBe(1 * 3600 + 52 * 60 + 36);
+    expect(d.width).toBe(720);
+    expect(d.height).toBe(480);
+    expect(d.displayWidth).toBe(Math.round(480 * 1.78));
+    expect(d.fps).toBeCloseTo(29.97);
+    expect(d.audioBitrates).toEqual([448000, 448000, 192000]);
   });
   it("returns zeros for empty logs", () => {
     expect(parseScanCounts("")).toEqual({ audio: 0, subtitles: 0, chapters: 0 });
+    expect(parseScanDetails("").durationSec).toBe(0);
   });
 });

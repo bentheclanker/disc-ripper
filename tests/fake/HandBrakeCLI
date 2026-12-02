@@ -14,6 +14,11 @@ if [ "$scan" = "1" ]; then
   cat "$(dirname "$0")/../fixtures/handbrake-scan.txt" >&2
   exit 0
 fi
+if [ "$mode" = "slow" ]; then
+  printf 'Encoding: task 1 of 1, 5.00 %% (10.00 fps, avg 10.00 fps, ETA 00h10m00s)\r'
+  sleep 30
+  exit 0
+fi
 if [ "$mode" = "fail" ]; then
   printf 'Encoding: task 1 of 1, 5.00 %%\rEncode failed (error 2).\n' >&2
   exit 3

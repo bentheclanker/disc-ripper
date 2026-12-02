@@ -1,9 +1,10 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { handbrakeArgs, handbrakeFinished, parseHandbrakeProgress, parseScanCounts, presetById } from "../shared/handbrake";
+import { handbrakeArgs, isNvencEncoder, parseHandbrakeProgress, parseScanCounts, parseScanDetails } from "../shared/handbrake";
 import { applyProgressLine, ripArgs, summariseRip, type MkvProgress } from "../shared/makemkv";
 import { safeFileName, uniqueName } from "../shared/naming";
-import type { EncodePresetId, JobState, TitleInfo } from "../shared/types";
+import { percentSaved } from "../shared/size";
+import type { EncodeOptions, JobState, MkvInfo, QueueItemState, TitleInfo } from "../shared/types";
 import { runCollect, runStreaming, type RunHandle } from "./run";
 
 export interface JobRequest {
@@ -13,9 +14,19 @@ export interface JobRequest {
   title: TitleInfo;
   movieName: string;
   outputDir: string;
-  preset: EncodePresetId;
+  shrink: boolean;
   keepLossless: boolean;
+  encode?: EncodeOptions;
   minLengthSec: number;
+}
+
+export interface ShrinkQueueRequest {
+  handbrakePath: string;
+  items: MkvInfo[];
+  /** Undefined or empty = save beside each source file. */
+  outputDir?: string;
+  options: EncodeOptions;
+  deleteOriginal: boolean;
 }
 
 export interface JobHooks {
@@ -49,7 +60,7 @@ function findLargestMkv(dir: string): string | undefined {
 }
 
 /** Move a file, falling back to copy+delete across drives. */
-function moveFile(from: string, to: string) {
+export function moveFile(from: string, to: string) {
   try {
     fs.renameSync(from, to);
   } catch {
@@ -67,11 +78,48 @@ export function freeBytes(dir: string): number | undefined {
   }
 }
 
+function dirExistsOrCreate(dir: string) {
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function uniquePath(dir: string, base: string): string {
+  const exists = (n: string) => fs.existsSync(path.join(dir, n));
+  return path.join(dir, uniqueName(base, ".mkv", exists));
+}
+
+export function shrinkOutputName(sourcePath: string, outputDir?: string): { dir: string; dest: string } {
+  const base = safeFileName(path.basename(sourcePath, path.extname(sourcePath)));
+  if (outputDir) {
+    const dir = dirExistsOrCreate(outputDir);
+    return { dir, dest: uniquePath(dir, base) };
+  }
+  const dir = path.dirname(sourcePath);
+  return { dir, dest: uniquePath(dir, `${base} (smaller)`) };
+}
+
+async function checkTracks(
+  handbrakePath: string,
+  file: string,
+  want: { audio?: number; subtitles?: number; chapters?: number },
+  log: (l: string) => void,
+): Promise<string[]> {
+  const warnings: string[] = [];
+  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 60000);
+  const got = parseScanCounts(scan.stdout + "\n" + scan.stderr);
+  log(`Check: ${got.audio}/${want.audio ?? "?"} audio, ${got.subtitles}/${want.subtitles ?? "?"} subtitle tracks, ${got.chapters} chapters in the MKV`);
+  if (got.audio + got.subtitles + got.chapters === 0) return warnings;
+  if (want.audio !== undefined && got.audio < want.audio) warnings.push(`Only ${got.audio} of ${want.audio} audio tracks ended up in the file.`);
+  if (want.subtitles !== undefined && got.subtitles < want.subtitles) warnings.push(`Only ${got.subtitles} of ${want.subtitles} subtitle tracks ended up in the file.`);
+  if ((want.chapters ?? 0) > 1 && got.chapters < 2) warnings.push("Chapter marks are missing from the file.");
+  return warnings;
+}
+
 export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
-  const preset = presetById(req.preset);
-  const encode = Boolean(preset.encoder);
+  const shrink = req.shrink && Boolean(req.encode);
   const state: JobState = {
     ...initialState(),
+    kind: "rip",
     stage: "ripping",
     title: req.title.index,
     movieName: req.movieName,
@@ -80,7 +128,7 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
   };
   const push = (patch: Partial<JobState> = {}) => {
     Object.assign(state, patch);
-    hooks.onState({ ...state, outputs: [...state.outputs], warnings: [...state.warnings] });
+    hooks.onState({ ...state, outputs: [...state.outputs], warnings: [...state.warnings], queue: state.queue?.map((q) => ({ ...q })) });
   };
 
   let current: RunHandle | null = null;
@@ -93,18 +141,16 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
   const run = async (): Promise<JobState> => {
     try {
       fs.mkdirSync(req.outputDir, { recursive: true });
-      // Disk space: the lossless rip needs roughly the title size (plus the encode when re-encoding).
       const free = freeBytes(req.outputDir);
-      const need = (req.title.sizeBytes || 0) * (encode ? 1.15 : 1.05);
+      const need = (req.title.sizeBytes || 0) * (shrink ? 1.15 : 1.05);
       if (free !== undefined && need > 0 && free < need) {
         throw new Error(`Not enough free space in ${req.outputDir}. Need about ${(need / 1e9).toFixed(1)} GB, have ${(free / 1e9).toFixed(1)} GB.`);
       }
       workDir = path.join(req.outputDir, `.spindle-work-${Date.now()}`);
       fs.mkdirSync(workDir, { recursive: true });
 
-      /* ---- stage 1: disc to MKV with MakeMKV ---- */
       push({ stage: "ripping", stageLabel: "Saving the movie from the disc", percent: 0, stagePercent: 0 });
-      const ripShare = encode ? 50 : 92;
+      const ripShare = shrink ? 50 : 92;
       const prog: MkvProgress = {};
       let ripText = "";
       current = runStreaming(
@@ -132,60 +178,60 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
       if (summary.failed > 0) state.warnings.push("MakeMKV reported a problem saving part of the movie. Check the result plays through.");
       for (const p of summary.problems) if (!state.warnings.includes(p)) state.warnings.push(p);
 
-      /* ---- stage 2 (optional): re-encode with HandBrake ---- */
+      const sourceBytes = fs.statSync(ripped).size;
       let finalSource = ripped;
-      if (encode) {
-        if (!req.handbrakePath) throw new Error("HandBrakeCLI isn't installed, so the movie can't be re-encoded.");
+      if (shrink) {
+        if (!req.handbrakePath) throw new Error("HandBrakeCLI isn't installed, so the movie can't be made smaller.");
+        if (!req.encode) throw new Error("No shrink settings were given.");
         const encoded = path.join(workDir, "encoded.mkv");
-        push({ stage: "encoding", stageLabel: `Re-encoding (${preset.label})`, stagePercent: 0, percent: 50 });
-        current = runStreaming(req.handbrakePath, handbrakeArgs(ripped, encoded, preset), (line) => {
+        const encodeOpts: EncodeOptions = {
+          ...req.encode,
+          deinterlace: req.encode.deinterlace !== false,
+          durationSec: req.encode.durationSec ?? req.title.durationSec,
+          audioTracks: req.encode.audioTracks ?? req.title.streams.filter((s) => s.kind === "audio").length,
+        };
+        push({ stage: "encoding", stageLabel: "Making it smaller", stagePercent: 0, percent: 50, sourceBytes });
+        current = runStreaming(req.handbrakePath, handbrakeArgs(ripped, encoded, encodeOpts), (line) => {
           hooks.onLog(line);
           const p = parseHandbrakeProgress(line);
-          if (p) {
-            push({ stagePercent: p.percent, percent: 50 + p.percent * 0.46, fps: p.fps, eta: p.eta });
-          }
+          if (p) push({ stagePercent: p.percent, percent: 50 + p.percent * 0.46, fps: p.fps, eta: p.eta });
         });
         const enc = await current.done;
         if (cancelled || enc.cancelled) return finish("cancelled");
         if (enc.code !== 0 || !fs.existsSync(encoded) || fs.statSync(encoded).size < 1_000_000) {
           throw new Error(
-            req.preset.startsWith("nvenc")
-              ? "HandBrake couldn't encode with your NVIDIA GPU. Update your NVIDIA driver, or pick the CPU preset. See the log."
+            isNvencEncoder(encodeOpts.encoder)
+              ? "HandBrake couldn't encode with your NVIDIA GPU. Update your NVIDIA driver, or pick the CPU encoder. See the log."
               : "HandBrake stopped with an error. See the log.",
           );
         }
         finalSource = encoded;
       }
 
-      /* ---- stage 3: move into place and double-check tracks ---- */
       push({ stage: "finishing", stageLabel: "Finishing up", percent: 96, stagePercent: 100, fps: undefined, eta: undefined });
       const base = safeFileName(req.movieName);
       const exists = (n: string) => fs.existsSync(path.join(req.outputDir, n));
       const finalName = uniqueName(base, ".mkv", exists);
       const finalPath = path.join(req.outputDir, finalName);
       const outputs: string[] = [];
-      if (encode && req.keepLossless) {
+      if (shrink && req.keepLossless) {
         const origName = uniqueName(`${base} (original)`, ".mkv", exists);
         moveFile(ripped, path.join(req.outputDir, origName));
         outputs.push(path.join(req.outputDir, origName));
       }
       moveFile(finalSource, finalPath);
       outputs.unshift(finalPath);
+      const outputBytes = fs.statSync(finalPath).size;
 
       if (req.handbrakePath) {
-        const scan = await runCollect(req.handbrakePath, ["-i", finalPath, "--scan"], 60000);
-        const got = parseScanCounts(scan.stdout + "\n" + scan.stderr);
         const wantAudio = req.title.streams.filter((s) => s.kind === "audio").length;
         const wantSubs = req.title.streams.filter((s) => s.kind === "subtitle").length;
-        hooks.onLog(`Check: ${got.audio}/${wantAudio} audio, ${got.subtitles}/${wantSubs} subtitle tracks, ${got.chapters} chapters in the MKV`);
-        if (got.audio + got.subtitles + got.chapters > 0) {
-          if (got.audio < wantAudio) state.warnings.push(`Only ${got.audio} of ${wantAudio} audio tracks ended up in the file.`);
-          if (got.subtitles < wantSubs) state.warnings.push(`Only ${got.subtitles} of ${wantSubs} subtitle tracks ended up in the file.`);
-          if (req.title.chapters > 1 && got.chapters < 2) state.warnings.push("Chapter marks are missing from the file.");
-        }
+        const extra = await checkTracks(req.handbrakePath, finalPath, { audio: wantAudio, subtitles: wantSubs, chapters: req.title.chapters }, hooks.onLog);
+        for (const w of extra) if (!state.warnings.includes(w)) state.warnings.push(w);
       }
       cleanup();
-      push({ outputs, percent: 100, stagePercent: 100 });
+      const saved = shrink ? percentSaved(sourceBytes, outputBytes) : undefined;
+      push({ outputs, percent: 100, stagePercent: 100, sourceBytes: shrink ? sourceBytes : undefined, outputBytes: shrink ? outputBytes : undefined, savedPercent: saved });
       return finish("done");
     } catch (err) {
       cleanup();
@@ -210,5 +256,233 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
       cancelled = true;
       current?.cancel();
     },
+  };
+}
+
+export function startShrinkQueue(req: ShrinkQueueRequest, hooks: JobHooks): JobHandle {
+  const items: QueueItemState[] = req.items.map((it) => ({
+    path: it.path,
+    name: it.name || path.basename(it.path),
+    status: "waiting",
+    sourceBytes: it.sizeBytes,
+  }));
+  const state: JobState = {
+    ...initialState(),
+    kind: "shrink",
+    stage: "encoding",
+    stageLabel: "Making it smaller",
+    startedAt: Date.now(),
+    queue: items,
+    queueTotal: items.length,
+    queueIndex: 0,
+    movieName: items[0]?.name,
+  };
+  const push = (patch: Partial<JobState> = {}) => {
+    Object.assign(state, patch);
+    hooks.onState({
+      ...state,
+      outputs: [...state.outputs],
+      warnings: [...state.warnings],
+      queue: items.map((q) => ({ ...q })),
+    });
+  };
+
+  let current: RunHandle | null = null;
+  let cancelled = false;
+  const workDirs: string[] = [];
+  const cleanup = () => {
+    for (const d of workDirs) fs.rmSync(d, { recursive: true, force: true });
+    workDirs.length = 0;
+  };
+
+  const run = async (): Promise<JobState> => {
+    if (!items.length) {
+      push({ stage: "failed", error: "Add at least one MKV to make smaller.", stageLabel: "Nothing to do" });
+      return { ...state };
+    }
+    try {
+      for (let i = 0; i < items.length; i++) {
+        if (cancelled) {
+          for (let j = i; j < items.length; j++) items[j].status = "cancelled";
+          return finish("cancelled");
+        }
+        const info = req.items[i];
+        const item = items[i];
+        item.status = "encoding";
+        const slice = 100 / items.length;
+        push({
+          queueIndex: i,
+          movieName: item.name,
+          currentFile: item.path,
+          stage: "encoding",
+          stageLabel: `Making ${item.name} smaller`,
+          stagePercent: 0,
+          percent: Math.round(i * slice * 10) / 10,
+          sourceBytes: item.sourceBytes,
+          fps: undefined,
+          eta: undefined,
+        });
+
+        if (!fs.existsSync(info.path) || !info.path.toLowerCase().endsWith(".mkv")) {
+          item.status = "failed";
+          item.error = "That file isn't an MKV, or it couldn't be found.";
+          state.warnings.push(`${item.name}: ${item.error}`);
+          continue;
+        }
+
+        const { dir, dest } = shrinkOutputName(info.path, req.outputDir || undefined);
+        const free = freeBytes(dir);
+        const need = Math.max(item.sourceBytes * 0.3, 50_000_000);
+        if (free !== undefined && free < need) {
+          item.status = "failed";
+          item.error = `Not enough free space in ${dir}.`;
+          state.warnings.push(`${item.name}: ${item.error}`);
+          continue;
+        }
+
+        const workDir = path.join(dir, `.spindle-work-${Date.now()}-${i}`);
+        fs.mkdirSync(workDir, { recursive: true });
+        workDirs.push(workDir);
+        const encoded = path.join(workDir, "encoded.mkv");
+        const encodeOpts: EncodeOptions = {
+          ...req.options,
+          deinterlace: req.options.deinterlace === true,
+          durationSec: req.options.durationSec ?? info.durationSec,
+          audioTracks: req.options.audioTracks ?? info.audioTracks,
+          audioBitrates: req.options.audioBitrates ?? info.audioBitrates,
+        };
+
+        current = runStreaming(req.handbrakePath, handbrakeArgs(info.path, encoded, encodeOpts), (line) => {
+          hooks.onLog(line);
+          const p = parseHandbrakeProgress(line);
+          if (p) push({ stagePercent: p.percent, percent: Math.round((i * slice + (p.percent / 100) * slice * 0.94) * 10) / 10, fps: p.fps, eta: p.eta });
+        });
+        const enc = await current.done;
+        if (cancelled || enc.cancelled) {
+          item.status = "cancelled";
+          for (let j = i + 1; j < items.length; j++) items[j].status = "cancelled";
+          cleanup();
+          return finish("cancelled");
+        }
+        if (enc.code !== 0 || !fs.existsSync(encoded) || fs.statSync(encoded).size < 100_000) {
+          item.status = "failed";
+          item.error = isNvencEncoder(encodeOpts.encoder)
+            ? "HandBrake couldn't encode with your NVIDIA GPU. Update your NVIDIA driver, or pick the CPU encoder."
+            : "HandBrake stopped with an error. See the log.";
+          state.warnings.push(`${item.name}: ${item.error}`);
+          fs.rmSync(workDir, { recursive: true, force: true });
+          continue;
+        }
+
+        push({ stage: "finishing", stageLabel: "Finishing up", stagePercent: 100, percent: Math.round((i + 0.96) * slice * 10) / 10, fps: undefined, eta: undefined });
+        moveFile(encoded, dest);
+        const outputBytes = fs.statSync(dest).size;
+        item.outputPath = dest;
+        item.outputBytes = outputBytes;
+        item.savedPercent = percentSaved(item.sourceBytes, outputBytes);
+        state.outputs.push(dest);
+
+        const extra = await checkTracks(
+          req.handbrakePath,
+          dest,
+          { audio: info.audioTracks, subtitles: info.subtitleTracks, chapters: info.chapters },
+          hooks.onLog,
+        );
+        const trackProblem = extra.length > 0;
+        for (const w of extra) {
+          const line = `${item.name}: ${w}`;
+          if (!state.warnings.includes(line)) state.warnings.push(line);
+        }
+
+        if (req.deleteOriginal) {
+          if (trackProblem) {
+            state.warnings.push(`${item.name}: the original was kept because the new file is missing tracks.`);
+          } else if (path.resolve(dest) === path.resolve(info.path)) {
+            state.warnings.push(`${item.name}: the original was kept because it would have been overwritten.`);
+          } else {
+            try {
+              fs.unlinkSync(info.path);
+              hooks.onLog(`Deleted original: ${info.path}`);
+            } catch (err) {
+              state.warnings.push(`${item.name}: couldn't delete the original (${err instanceof Error ? err.message : err}).`);
+            }
+          }
+        }
+
+        item.status = "done";
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+
+      const doneItems = items.filter((q) => q.status === "done");
+      const failed = items.filter((q) => q.status === "failed");
+      const sourceBytes = doneItems.reduce((a, q) => a + q.sourceBytes, 0);
+      const outputBytes = doneItems.reduce((a, q) => a + (q.outputBytes || 0), 0);
+      if (!doneItems.length) {
+        push({ stage: "failed", error: failed[0]?.error || "None of the files could be made smaller.", stageLabel: "Something went wrong", percent: 100 });
+        cleanup();
+        return { ...state };
+      }
+      push({
+        outputs: [...state.outputs],
+        percent: 100,
+        stagePercent: 100,
+        sourceBytes,
+        outputBytes,
+        savedPercent: percentSaved(sourceBytes, outputBytes),
+      });
+      if (failed.length) state.warnings.unshift(`${failed.length} of ${items.length} files couldn't be made smaller.`);
+      cleanup();
+      return finish("done");
+    } catch (err) {
+      cleanup();
+      push({ stage: "failed", error: err instanceof Error ? err.message : String(err), stageLabel: "Something went wrong" });
+      return { ...state };
+    }
+
+    function finish(stage: "done" | "cancelled"): JobState {
+      if (stage === "cancelled") {
+        cleanup();
+        push({ stage: "cancelled", stageLabel: "Cancelled. Temporary files were removed.", fps: undefined, eta: undefined });
+      } else {
+        push({ stage: "done", stageLabel: "Finished", fps: undefined, eta: undefined });
+      }
+      return { ...state };
+    }
+  };
+
+  return {
+    done: run(),
+    cancel: () => {
+      cancelled = true;
+      current?.cancel();
+    },
+  };
+}
+
+/** Used by the main process when scanning an MKV with HandBrakeCLI. */
+export async function scanMkvFile(handbrakePath: string, file: string): Promise<MkvInfo> {
+  const name = path.basename(file);
+  let sizeBytes = 0;
+  try {
+    sizeBytes = fs.statSync(file).size;
+  } catch {
+    return { path: file, name, sizeBytes: 0, error: "That file couldn't be found." };
+  }
+  if (!file.toLowerCase().endsWith(".mkv")) return { path: file, name, sizeBytes, error: "Only MKV files can be made smaller here." };
+  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 60000);
+  const d = parseScanDetails(scan.stdout + "\n" + scan.stderr);
+  return {
+    path: file,
+    name,
+    sizeBytes,
+    durationSec: d.durationSec || undefined,
+    width: d.width,
+    height: d.height,
+    displayWidth: d.displayWidth,
+    fps: d.fps,
+    audioTracks: d.audio,
+    subtitleTracks: d.subtitles,
+    chapters: d.chapters,
+    audioBitrates: d.audioBitrates,
   };
 }

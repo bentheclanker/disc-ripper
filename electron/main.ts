@@ -1,15 +1,16 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { AppInfo, DiscRead, StartJobArgs, ToolReport } from "../shared/api";
+import type { AppInfo, DiscRead, StartJobArgs, StartShrinkArgs, ToolReport } from "../shared/api";
 import { pickMainTitle } from "../shared/mainTitle";
 import { discInfoArgs, driveListArgs, parseDiscInfo, parseDrives, readSelectionRule, ruleKeepsAllTracks, withKeepAllRule } from "../shared/makemkv";
-import type { DiscInfo, DriveInfo, JobState, Settings, ToolStatus } from "../shared/types";
-import { DEMO_LOG, demoDisc, demoDrives, demoJobSteps, demoTools, type DemoScenario } from "./demo";
+import { encoderAvailable, optionsFromSettings } from "../shared/size";
+import type { DiscInfo, DriveInfo, JobState, MkvInfo, Settings, ToolStatus } from "../shared/types";
+import { DEMO_LOG, DEMO_MKVS, demoDisc, demoDrives, demoJobSteps, demoShrinkJob, demoTools, type DemoScenario } from "./demo";
 import { ejectDisc } from "./eject";
-import { initialState, startJob, type JobHandle } from "./job";
+import { initialState, scanMkvFile, startJob, startShrinkQueue, type JobHandle } from "./job";
 import { runStreaming } from "./run";
-import { defaultSettings, SettingsStore } from "./settings";
+import { defaultSettings, SETTINGS_KEYS, SettingsStore } from "./settings";
 import { detectTools, HANDBRAKE_DOWNLOAD_URL, MAKEMKV_DOWNLOAD_URL, makemkvSettingsPath, NVIDIA_DRIVER_URL, readMakemkvSettings, writeMakemkvSettings } from "./tools";
 
 const argv = process.argv;
@@ -27,15 +28,32 @@ let store: SettingsStore;
 let tools: ToolStatus | null = null;
 let job: JobHandle | null = null;
 let jobState: JobState = initialState();
-// Kept in main so the renderer can only ask to rip a title that was really read from the disc.
 let lastDrives: DriveInfo[] = [];
 let lastRead: DiscInfo | null = null;
 let lastReadDrive = -1;
+const allowedReveal = new Set<string>();
 
 const rootDir = () => (app.isPackaged ? path.dirname(app.getPath("exe")) : path.resolve(__dirname, ".."));
 
 function send(channel: string, payload: unknown) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function allowReveal(p: string) {
+  const t = path.resolve(p);
+  allowedReveal.add(t);
+  allowedReveal.add(path.dirname(t));
+}
+
+function canReveal(p: string): boolean {
+  const t = path.resolve(p);
+  const dirs = [store.get().outputDir, store.get().shrinkOutputDir].filter(Boolean) as string[];
+  for (const d of dirs) {
+    const r = path.resolve(d);
+    if (t === r || t.startsWith(r + path.sep)) return true;
+  }
+  for (const a of allowedReveal) if (t === a || t.startsWith(a + path.sep)) return true;
+  return false;
 }
 
 function trackRule(): ToolReport["trackRule"] {
@@ -53,7 +71,6 @@ async function toolReport(): Promise<ToolReport> {
   return { tools, trackRule: trackRule() };
 }
 
-/** Run MakeMKV to completion, returning its robot output. Gives up after `timeoutMs`. */
 function collectMakemkv(exe: string, args: string[], timeoutMs: number): Promise<{ text: string; code: number | null; timedOut: boolean }> {
   return new Promise((resolve) => {
     let text = "";
@@ -72,14 +89,19 @@ function collectMakemkv(exe: string, args: string[], timeoutMs: number): Promise
   });
 }
 
+function isMkvPath(p: string): boolean {
+  const n = path.resolve(p);
+  return path.isAbsolute(n) && n.toLowerCase().endsWith(".mkv") && !n.includes("\0");
+}
+
 function createWindow() {
   const width = Number(argVal("width")) || 1180;
-  const height = Number(argVal("height")) || 800;
+  const height = Number(argVal("height")) || 880;
   win = new BrowserWindow({
     width,
     height,
     minWidth: 960,
-    minHeight: 640,
+    minHeight: 680,
     backgroundColor: "#12141a",
     title: "Spindle",
     autoHideMenuBar: true,
@@ -91,7 +113,6 @@ function createWindow() {
     },
   });
   win.removeMenu();
-  // Only the app's own page may load; links go to the system browser only from our fixed list.
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
   if (!app.isPackaged && process.env.VITE_DEV_SERVER_URL) void win.loadURL(process.env.VITE_DEV_SERVER_URL);
@@ -106,10 +127,21 @@ function setJobState(s: JobState) {
   send("job:state", s);
 }
 
-function runDemoJob(name: string) {
-  const kind = (argVal("demo-job") as "rip" | "encode" | "done" | undefined) ?? (store.get().preset === "none" ? "rip" : "encode");
+function jobBusy(): boolean {
+  return Boolean(job && !["done", "failed", "cancelled", "idle"].includes(jobState.stage));
+}
+
+function runDemoRip(name: string) {
+  const requested = argVal("demo-job") as "rip" | "encode" | "done" | undefined;
+  const kind = requested ?? (store.get().shrinkAfterRip ? "encode" : "rip");
   setJobState(demoJobSteps(kind, name)[0]);
   for (const l of DEMO_LOG) send("job:log", l);
+}
+
+function runDemoShrink() {
+  const kind = argVal("demo-job") === "done" || DEMO_SCENARIO === "shrink-done" ? "done" : "encoding";
+  setJobState(demoShrinkJob(kind));
+  for (const l of DEMO_LOG.slice(-2)) send("job:log", l);
 }
 
 app.whenReady().then(async () => {
@@ -117,7 +149,7 @@ app.whenReady().then(async () => {
   store = new SettingsStore(path.join(app.getPath("userData"), "settings.json"), defaultSettings(app.getPath("videos")));
   if (DEMO) store.set({ acknowledgedNotice: argVal("notice") !== "show", outputDir: "C:\\Users\\Ben\\Videos\\Spindle" });
 
-  ipcMain.handle("app:info", (): AppInfo => ({ version: app.getVersion(), demo: DEMO, platform: process.platform, settingsFile: makemkvSettingsPath() }));
+  ipcMain.handle("app:info", (): AppInfo => ({ version: app.getVersion(), demo: DEMO, demoScenario: DEMO_SCENARIO, platform: process.platform, settingsFile: makemkvSettingsPath() }));
   ipcMain.handle("tools:detect", toolReport);
   ipcMain.handle("tools:keepAll", () => {
     try {
@@ -180,32 +212,56 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("settings:get", () => store.get());
   ipcMain.handle("settings:set", (_e, patch: Partial<Settings>) => {
-    const allowed: (keyof Settings)[] = ["outputDir", "preset", "keepLossless", "ejectWhenDone", "minLengthSec", "acknowledgedNotice"];
     const clean: Partial<Settings> = {};
-    for (const k of allowed) if (k in patch) (clean as Record<string, unknown>)[k] = (patch as Record<string, unknown>)[k];
+    for (const k of SETTINGS_KEYS) if (k in patch) (clean as Record<string, unknown>)[k] = (patch as Record<string, unknown>)[k];
     return store.set(clean);
   });
   ipcMain.handle("folder:choose", async () => {
-    const r = await dialog.showOpenDialog(win!, { title: "Choose where movies are saved", properties: ["openDirectory", "createDirectory"] });
+    const r = await dialog.showOpenDialog(win!, { title: "Choose a folder", properties: ["openDirectory", "createDirectory"] });
     return r.canceled ? null : r.filePaths[0] ?? null;
+  });
+  ipcMain.handle("mkv:pick", async () => {
+    const r = await dialog.showOpenDialog(win!, {
+      title: "Choose MKV files to make smaller",
+      properties: ["openFile", "multiSelections"],
+      filters: [{ name: "Matroska video", extensions: ["mkv"] }],
+    });
+    if (r.canceled) return null;
+    return r.filePaths.filter(isMkvPath);
+  });
+  ipcMain.handle("mkv:scan", async (_e, file: string): Promise<MkvInfo> => {
+    if (typeof file !== "string" || !isMkvPath(file)) return { path: String(file || ""), name: "", sizeBytes: 0, error: "Only MKV files can be made smaller here." };
+    if (DEMO) {
+      const found = DEMO_MKVS.find((m) => m.path === file);
+      if (found) return found;
+      return { path: file, name: path.basename(file), sizeBytes: 6_912_000_000, durationSec: 6756, width: 720, height: 480, displayWidth: 854, audioTracks: 3, subtitleTracks: 3, chapters: 24 };
+    }
+    if (!tools?.handbrake.path) await toolReport();
+    if (!tools?.handbrake.path) return { path: file, name: path.basename(file), sizeBytes: 0, error: "HandBrakeCLI isn't installed yet." };
+    allowReveal(file);
+    return scanMkvFile(tools.handbrake.path, file);
   });
 
   ipcMain.handle("job:start", async (_e, a: StartJobArgs) => {
-    if (job && !["done", "failed", "cancelled", "idle"].includes(jobState.stage)) return { ok: false, error: "A rip is already running." };
+    if (jobBusy()) return { ok: false, error: "A job is already running." };
     const s = store.get();
     const name = String(a.movieName || "Movie").slice(0, 150);
     if (DEMO) {
-      runDemoJob(name);
+      runDemoRip(name);
       return { ok: true };
     }
     if (!tools?.makemkv.path) return { ok: false, error: "MakeMKV isn't installed yet." };
     const title = lastRead?.titles.find((t) => t.index === a.titleIndex);
     if (!title) return { ok: false, error: "Read the disc again, then pick a title." };
-    const wantsEncode = s.preset !== "none";
-    if (wantsEncode && !tools.handbrake.path) return { ok: false, error: "HandBrakeCLI isn't installed, so the movie can't be re-encoded." };
-    if (wantsEncode && s.preset.startsWith("nvenc") && tools.handbrake.nvencEncoders.length === 0) {
-      return { ok: false, error: "This HandBrakeCLI has no NVIDIA encoders. Install the standard Windows build from handbrake.fr, or pick the CPU preset." };
+    if (s.shrinkAfterRip) {
+      if (!tools.handbrake.path) return { ok: false, error: "HandBrakeCLI isn't installed, so the movie can't be made smaller. Turn off Shrink after ripping to keep a lossless copy, or install HandBrakeCLI." };
+      if (s.encoder.startsWith("nvenc") && !encoderAvailable(s.encoder, tools.handbrake.nvencEncoders)) {
+        return { ok: false, error: "This HandBrakeCLI has no NVIDIA encoders. Install the standard Windows build from handbrake.fr, or pick the CPU encoder." };
+      }
     }
+    const audioTracks = title.streams.filter((st) => st.kind === "audio").length;
+    const video = title.streams.find((st) => st.kind === "video");
+    const [width, height] = (video?.resolution || "").split("x").map((n) => parseInt(n, 10));
     job = startJob(
       {
         makemkvPath: tools.makemkv.path,
@@ -214,13 +270,19 @@ app.whenReady().then(async () => {
         title,
         movieName: name,
         outputDir: s.outputDir,
-        preset: s.preset,
+        shrink: s.shrinkAfterRip,
         keepLossless: s.keepLossless,
+        encode: s.shrinkAfterRip
+          ? optionsFromSettings(s, { durationSec: title.durationSec, audioTracks, deinterlace: true })
+          : undefined,
         minLengthSec: s.minLengthSec,
       },
       { onState: setJobState, onLog: (l) => send("job:log", l) },
     );
+    void width;
+    void height;
     void job.done.then(async (end) => {
+      for (const p of end.outputs) allowReveal(p);
       const device = lastDrives.find((d) => d.index === lastReadDrive)?.device;
       if (end.stage === "done" && s.ejectWhenDone && device) {
         const ok = await ejectDisc(device);
@@ -229,11 +291,48 @@ app.whenReady().then(async () => {
     });
     return { ok: true };
   });
+
+  ipcMain.handle("job:shrink", async (_e, a: StartShrinkArgs) => {
+    if (jobBusy()) return { ok: false, error: "A job is already running." };
+    const s = store.get();
+    const paths = (a.paths || []).filter(isMkvPath);
+    if (!paths.length) return { ok: false, error: "Add at least one MKV file." };
+    if (DEMO) {
+      runDemoShrink();
+      return { ok: true };
+    }
+    if (!tools?.handbrake.path) await toolReport();
+    if (!tools?.handbrake.path) return { ok: false, error: "HandBrakeCLI isn't installed, so files can't be made smaller." };
+    if (s.encoder.startsWith("nvenc") && !encoderAvailable(s.encoder, tools.handbrake.nvencEncoders)) {
+      return { ok: false, error: "This HandBrakeCLI has no NVIDIA encoders. Install the standard Windows build from handbrake.fr, or pick the CPU encoder." };
+    }
+    const items: MkvInfo[] = [];
+    for (const p of paths) {
+      const info = await scanMkvFile(tools.handbrake.path, p);
+      if (info.error && !info.sizeBytes) return { ok: false, error: `${path.basename(p)}: ${info.error}` };
+      allowReveal(p);
+      items.push(info);
+    }
+    job = startShrinkQueue(
+      {
+        handbrakePath: tools.handbrake.path,
+        items,
+        outputDir: s.shrinkOutputDir || undefined,
+        options: optionsFromSettings(s),
+        deleteOriginal: s.deleteOriginal,
+      },
+      { onState: setJobState, onLog: (l) => send("job:log", l) },
+    );
+    void job.done.then((end) => {
+      for (const p of end.outputs) allowReveal(p);
+    });
+    return { ok: true };
+  });
+
   ipcMain.handle("job:cancel", () => job?.cancel());
   ipcMain.handle("job:reveal", (_e, p: string) => {
-    const out = path.resolve(store.get().outputDir);
-    const target = path.resolve(p);
-    if (target.startsWith(out + path.sep) || target === out) shell.showItemInFolder(target);
+    if (typeof p !== "string" || !canReveal(p)) return;
+    shell.showItemInFolder(path.resolve(p));
   });
   ipcMain.handle("disc:eject", (_e, driveIndex: number) => {
     const device = lastDrives.find((d) => d.index === driveIndex)?.device;
@@ -241,7 +340,10 @@ app.whenReady().then(async () => {
   });
 
   createWindow();
-  win?.webContents.on("did-finish-load", () => send("job:state", jobState));
+  win?.webContents.on("did-finish-load", () => {
+    if (DEMO_SCENARIO === "shrink-done") setJobState(demoShrinkJob("done"));
+    else send("job:state", jobState);
+  });
 
   if (AUTO) {
     try {

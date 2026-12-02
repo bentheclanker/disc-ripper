@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { SpindleApi } from "../shared/api";
 
 const api: SpindleApi = {
@@ -12,10 +12,20 @@ const api: SpindleApi = {
   getSettings: () => ipcRenderer.invoke("settings:get"),
   setSettings: (p) => ipcRenderer.invoke("settings:set", p),
   chooseFolder: () => ipcRenderer.invoke("folder:choose"),
+  pickMkvs: () => ipcRenderer.invoke("mkv:pick"),
+  scanMkv: (p) => ipcRenderer.invoke("mkv:scan", p),
   startJob: (a) => ipcRenderer.invoke("job:start", a),
+  startShrink: (a) => ipcRenderer.invoke("job:shrink", a),
   cancelJob: () => ipcRenderer.invoke("job:cancel"),
   reveal: (p) => ipcRenderer.invoke("job:reveal", p),
   eject: (d) => ipcRenderer.invoke("disc:eject", d),
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file) || "";
+    } catch {
+      return "";
+    }
+  },
   onJobState: (cb) => {
     const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
     ipcRenderer.on("job:state", fn);
