@@ -1,4 +1,4 @@
-export type SecretId = "tmdb" | "igdbClientId" | "igdbClientSecret" | "screenscraperUser" | "screenscraperPassword";
+export type SecretId = "tmdb" | "igdbClientId" | "igdbClientSecret" | "screenscraperUser" | "screenscraperPassword" | "screenscraperDevId" | "screenscraperDevPassword" | "raApiKey";
 
 export const SECRET_IDS: SecretId[] = [
   "tmdb",
@@ -6,4 +6,7 @@ export const SECRET_IDS: SecretId[] = [
   "igdbClientSecret",
   "screenscraperUser",
   "screenscraperPassword",
+  "screenscraperDevId",
+  "screenscraperDevPassword",
+  "raApiKey",
 ];

@@ -166,6 +166,24 @@ export interface Settings {
   notifications: boolean;
   batchPattern: string;
   batchUnsure: "rip-best" | "skip";
+  /** v0.6: use a chdman the user installed instead of the bundled one. */
+  chdmanPath?: string;
+  /** v0.6: delete the original image after a CHD made from it passes verification. Off by default. */
+  chdDeleteOriginal: boolean;
+  /** v0.6: RetroAchievements mode passed to emulators that accept it per launch. */
+  raEnabled: boolean;
+  raHardcore: boolean;
+  raUser?: string;
+  /** v0.6: folder for save and save-state backups (OneDrive, Dropbox, NAS…). */
+  saveSyncDir?: string;
+  /** v0.6: versions kept per save file. */
+  saveSyncKeep: number;
+  /** v0.6: a name for this PC in the sync folder. */
+  deviceName?: string;
+  /** v0.6: folders holding saves / save states, per emulator. */
+  saveRoots: import("./savesync").SaveRoot[];
+  /** v0.6: Steam folder (auto-detected if empty). */
+  steamPath?: string;
 }
 
 export type JobKind = "rip" | "shrink" | "game";

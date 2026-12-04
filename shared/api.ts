@@ -95,7 +95,7 @@ export interface EmulatorStatus {
 }
 
 export type BrowseKind = "makemkv" | "freemkv" | "handbrake" | "chdman" | "dolphinTool" | EmulatorId;
-export type DownloadKind = "makemkv" | "freemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | EmulatorId;
+export type DownloadKind = "makemkv" | "freemkv" | "handbrake" | "nvidia" | "dolphin" | "tmdb" | "igdb" | "screenscraper" | "retroachievements" | "mame" | EmulatorId;
 
 export interface UserVlcInfo { found: boolean; dir?: string; hasDvdcss: boolean; is64bit?: boolean; note: string }
 
@@ -192,6 +192,33 @@ export interface SpindleApi {
   launchGame(id: string, emulatorId?: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride): Promise<{ ok: boolean; error?: string }>;
   upscalePlan(id: string, emulatorId: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride): Promise<{ ok: boolean; error?: string; plan?: import("./emuUpscale").EmuUpscalePlan }>;
   onGameJobState(cb: (s: GameJobState) => void): () => void;
+  // v0.6 game features
+  verifyGame(id: string): Promise<{ ok: boolean; label?: import("./redump").VerifyLabel; summary?: string; error?: string }>;
+  verifyAllGames(): Promise<Record<string, { label: string; summary: string }>>;
+  redumpSystems(): Promise<import("./redump").RedumpSystem[]>;
+  downloadDat(code: string): Promise<{ ok: boolean; name?: string; version?: string; games?: number; error?: string }>;
+  openRedumpDownloads(): Promise<void>;
+  compressGameToChd(id: string, deleteOriginal: boolean): Promise<{ ok: boolean; chdPath?: string; verified?: boolean; deleted?: string[]; message?: string; error?: string }>;
+  discSets(): Promise<import("./discset").DiscSet[]>;
+  createM3u(key: string): Promise<{ ok: boolean; file?: string; content?: string; error?: string }>;
+  searchMetaV6(source: "igdb" | "screenscraper", query: string, platform?: GamePlatform): Promise<{ ok: boolean; hits?: GameHit[]; error?: string }>;
+  applyMeta(id: string, hit: GameHit): Promise<{ ok: boolean; entry?: GameEntry; error?: string }>;
+  gamePosterData(file: string): Promise<string | null>;
+  setGameProfile(id: string, profile: import("./gameProfile").GameProfile | null): Promise<GameEntry | null>;
+  launchPlanV6(id: string, emulatorId: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride, profile?: import("./gameProfile").GameProfile): Promise<{ ok: boolean; error?: string; plan?: import("./emuUpscale").EmuUpscalePlan; extra?: { kv: import("./gameProfile").SettingKV[]; cli: string[]; notes: string[] }; launchPath?: string; m3u?: boolean }>;
+  launchGameV6(id: string, emulatorId?: EmulatorId, upscale?: import("./emuUpscale").EmuUpscaleOverride, profile?: import("./gameProfile").GameProfile): Promise<{ ok: boolean; error?: string }>;
+  playtimeRecords(): Promise<{ gameId: string; emulator: EmulatorId; startedAt: number; endedAt: number; seconds: number }[]>;
+  syncNow(): Promise<{ ok: boolean; error?: string; report?: import("./savesync").SyncReport }>;
+  syncConflicts(): Promise<import("./savesync").SyncItem[]>;
+  resolveConflict(key: string, choice: "local" | "remote"): Promise<{ ok: boolean; error?: string }>;
+  detectSaveRoots(): Promise<import("./savesync").SaveRoot[]>;
+  chooseSyncDir(): Promise<string | null>;
+  chooseSaveRoot(): Promise<string | null>;
+  raCheck(): Promise<{ ok: boolean; error?: string; profile?: import("./retroachievements").RaProfile }>;
+  steamInfo(): Promise<{ steamDir?: string; users: { id: string; shortcutsFile: string; shortcuts: number }[]; running: boolean }>;
+  steamExport(userId: string, gameIds: string[], emulatorId?: EmulatorId): Promise<{ ok: boolean; error?: string; backup?: string; results?: { gameId: string; appName: string; appid: number; updated: boolean; art: string[] }[] }>;
+  chooseSteam(): Promise<string | null>;
+  onHubProgress(cb: (p: { id: string; stage: string; label: string }) => void): () => void;
   playerSetup(): Promise<PlayerSetup>;
   playerConnect(): Promise<{ ok: boolean; error?: string; origin?: string; version?: string }>;
   playerOpenFile(): Promise<PlayResult | null>;

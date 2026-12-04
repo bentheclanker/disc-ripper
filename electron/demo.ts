@@ -11,7 +11,7 @@ import type { GameEntry } from "../shared/games";
 import type { MovieDetails } from "../shared/movieMeta";
 
 /** Demo mode: fake tools, a fake disc and a simulated job so the UI can be shown without a drive. */
-export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done" | "movie-details" | "games" | "games-rip" | "games-import";
+export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done" | "movie-details" | "games" | "games-rip" | "games-import" | "sets" | "saves" | "steam";
 
 const fx = (root: string, n: string) => fs.readFileSync(path.join(root, "tests", "fixtures", n), "utf8");
 
@@ -267,5 +267,31 @@ export const DEMO_GAMES: GameEntry[] = [
     sizeBytes: 890_000_000,
     addedAt: Date.now() - 7_200_000,
     source: "import",
+    posterPath: "demo://beacon-kart",
+    playSeconds: 5400,
   },
+  {
+    id: "demo-ps2",
+    platform: "ps2",
+    title: "Harbor Nights",
+    year: 2004,
+    path: "C:\\Users\\Ben\\Videos\\Spindle\\Games\\Harbor Nights\\Harbor Nights.iso",
+    sizeBytes: 4_300_000_000,
+    addedAt: Date.now() - 1_800_000,
+    source: "import",
+    posterPath: "demo://harbor-nights",
+  },
+  ...[1, 2].map((n) => ({
+    id: `demo-ff7-${n}`,
+    platform: "ps1" as const,
+    title: `Starlight Chronicles (Disc ${n})`,
+    year: 1997,
+    path: `C:\\Users\\Ben\\Videos\\Spindle\\Games\\Starlight Chronicles\\Starlight Chronicles (Disc ${n}).chd`,
+    sizeBytes: 520_000_000,
+    addedAt: Date.now() - 5_000_000,
+    source: "import" as const,
+    m3uPath: n === 1 ? "C:\\Users\\Ben\\Videos\\Spindle\\Games\\Starlight Chronicles\\Starlight Chronicles.m3u" : undefined,
+    playSeconds: n === 1 ? 27_300 : undefined,
+    posterPath: "demo://starlight",
+  })),
 ];

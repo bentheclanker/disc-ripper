@@ -58,6 +58,36 @@ const api: SpindleApi = {
     ipcRenderer.on("game:state", fn);
     return () => ipcRenderer.removeListener("game:state", fn);
   },
+  verifyGame: (id) => ipcRenderer.invoke("gx:verify", id),
+  verifyAllGames: () => ipcRenderer.invoke("gx:verifyAll"),
+  redumpSystems: () => ipcRenderer.invoke("gx:redumpSystems"),
+  downloadDat: (code) => ipcRenderer.invoke("gx:downloadDat", code),
+  openRedumpDownloads: () => ipcRenderer.invoke("gx:openRedumpDownloads"),
+  compressGameToChd: (id, del) => ipcRenderer.invoke("gx:compress", id, del),
+  discSets: () => ipcRenderer.invoke("gx:discSets"),
+  createM3u: (key) => ipcRenderer.invoke("gx:createM3u", key),
+  searchMetaV6: (source, query, platform) => ipcRenderer.invoke("gx:searchMeta", source, query, platform),
+  applyMeta: (id, hit) => ipcRenderer.invoke("gx:applyMeta", id, hit),
+  gamePosterData: (file) => ipcRenderer.invoke("gx:posterData", file),
+  setGameProfile: (id, profile) => ipcRenderer.invoke("gx:profile", id, profile),
+  launchPlanV6: (id, emulatorId, upscale, profile) => ipcRenderer.invoke("gx:plan", id, emulatorId, upscale, profile),
+  launchGameV6: (id, emulatorId, upscale, profile) => ipcRenderer.invoke("gx:launch", id, emulatorId, upscale, profile),
+  playtimeRecords: () => ipcRenderer.invoke("gx:playtime"),
+  syncNow: () => ipcRenderer.invoke("gx:syncNow"),
+  syncConflicts: () => ipcRenderer.invoke("gx:syncConflicts"),
+  resolveConflict: (key, choice) => ipcRenderer.invoke("gx:resolveConflict", key, choice),
+  detectSaveRoots: () => ipcRenderer.invoke("gx:detectSaveRoots"),
+  chooseSyncDir: () => ipcRenderer.invoke("gx:chooseSyncDir"),
+  chooseSaveRoot: () => ipcRenderer.invoke("gx:chooseSaveRoot"),
+  raCheck: () => ipcRenderer.invoke("gx:raCheck"),
+  steamInfo: () => ipcRenderer.invoke("gx:steamInfo"),
+  steamExport: (userId, ids, emu) => ipcRenderer.invoke("gx:steamExport", userId, ids, emu),
+  chooseSteam: () => ipcRenderer.invoke("gx:chooseSteam"),
+  onHubProgress: (cb) => {
+    const fn = (_e: unknown, p: { id: string; stage: string; label: string }) => cb(p);
+    ipcRenderer.on("games:hubProgress", fn);
+    return () => ipcRenderer.removeListener("games:hubProgress", fn);
+  },
   playerSetup: () => ipcRenderer.invoke("player:setup"),
   playerConnect: () => ipcRenderer.invoke("player:connect"),
   playerOpenFile: () => ipcRenderer.invoke("player:openFile"),

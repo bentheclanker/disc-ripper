@@ -307,3 +307,39 @@ label.inline { flex-direction: row; align-items: center; gap: 6px; }
 .hw-emu { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
 .hw-emu-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
 .hw-emu-grid > div { display: flex; flex-direction: column; gap: 2px; padding: 8px; border-radius: 8px; background: rgba(255, 255, 255, 0.04); }
+
+/* v0.6 game features */
+.game-grid.covers { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.game-grid.covers .boxart { aspect-ratio: 3 / 4; }
+.boxart.demo-cover { display: flex; align-items: flex-end; padding: 8px; color: #fff; font-weight: 600; text-shadow: 0 1px 2px #000; background: linear-gradient(160deg, #3b4a6b, #1c2333); }
+.boxart.demo-cover.cover-demo-ps1 { background: linear-gradient(160deg, #2f6f8f, #13202b); }
+.boxart.demo-cover.cover-demo-gc { background: linear-gradient(160deg, #5a4b8f, #1d1830); }
+.boxart.demo-cover.cover-demo-wii { background: linear-gradient(160deg, #8f5a3b, #2b1d14); }
+.boxart.small-art { width: 44px; height: 58px; flex: none; }
+.lib-filters { margin-bottom: 10px; }
+.lib-filters input { flex: 1; min-width: 140px; }
+.vbadge { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid #3a4152; color: var(--muted, #9aa3b5); }
+.vbadge.v-verified { color: #8fe0a8; border-color: #2f6b45; background: #13291b; }
+.vbadge.v-bad { color: #ff9a9a; border-color: #6d2b2f; background: #351618; }
+.gx-actions { margin-top: 10px; border-top: 1px solid #2a3040; padding-top: 10px; }
+.gx-sub { margin-top: 10px; padding: 10px; border: 1px solid #2a3040; border-radius: 10px; }
+.ok-text { color: var(--ok, #8fe0a8); }
+.profile-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 8px 0; }
+.profile-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.hit { display: flex; gap: 10px; align-items: center; padding: 6px; border-bottom: 1px solid #2a3040; width: 100%; }
+.hit-list { display: flex; flex-direction: column; }
+.hit-text { flex: 1; }
+.disc-set { padding: 10px 0; border-top: 1px solid #2a3040; }
+.conflicts { margin-top: 10px; }
+.conflict { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px; border: 1px solid #6b5518; border-radius: 8px; margin-top: 6px; }
+.steam-games { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }
+label.inline { display: inline-flex; align-items: center; gap: 6px; }
+.profile-extra { margin: 8px 0; }
+.m3u-note { margin: 6px 0; }
+.gx-sub > .row > select { flex: 0 1 auto; min-width: 180px; }
+.vbadge { white-space: nowrap; }
+.boxart.demo-cover.cover-demo-ff7-1 { background: linear-gradient(160deg, #3f5f8f, #141c2e); }
+.boxart.demo-cover.cover-demo-ff7-2 { background: linear-gradient(160deg, #4f5f7f, #161a2a); }
+.boxart.demo-cover.cover-demo-ps2 { background: linear-gradient(160deg, #2f5f6f, #101c22); }
+.boxart.demo-cover.cover-demo-wii { background: linear-gradient(160deg, #8f5a3b, #2b1d14); }
+.banner.warn > strong:first-child { flex: none; }

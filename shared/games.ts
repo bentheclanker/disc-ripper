@@ -13,6 +13,9 @@ export type GamePlatform =
   | "ps3"
   | "ps4"
   | "ps5"
+  | "saturn"
+  | "dreamcast"
+  | "segacd"
   | "other";
 
 export interface PlatformInfo {
@@ -105,6 +108,36 @@ export const PLATFORMS: PlatformInfo[] = [
     canChd: false,
     canRvz: false,
   },
+  {
+    id: "saturn",
+    label: "Sega Saturn",
+    ripFromDrive: false,
+    importOnly: true,
+    importNote: "Import a Saturn dump you made yourself (BIN/CUE or ISO). Spindle will not decrypt anything.",
+    extensions: [".cue", ".bin", ".iso", ".chd", ".img"],
+    canChd: true,
+    canRvz: false,
+  },
+  {
+    id: "dreamcast",
+    label: "Sega Dreamcast",
+    ripFromDrive: false,
+    importOnly: true,
+    importNote: "Dreamcast GD-ROMs can't be read on a regular PC drive. Import a dump you made on a Dreamcast (GDI, or CUE/BIN).",
+    extensions: [".gdi", ".cue", ".bin", ".chd", ".cdi"],
+    canChd: true,
+    canRvz: false,
+  },
+  {
+    id: "segacd",
+    label: "Sega CD / Mega CD",
+    ripFromDrive: false,
+    importOnly: true,
+    importNote: "Import a Sega CD / Mega CD dump you made yourself (BIN/CUE or ISO).",
+    extensions: [".cue", ".bin", ".iso", ".chd"],
+    canChd: true,
+    canRvz: false,
+  },
   { id: "other", label: "Other", ripFromDrive: false, importOnly: true, importNote: "Import a dump you already have. Spindle will not decrypt anything or handle keys.", extensions: [".iso", ".cue", ".bin", ".chd", ".img"], canChd: true, canRvz: false },
 ];
 
@@ -134,18 +167,22 @@ export function detectPlatform(pathName: string, listing?: string[]): GamePlatfo
   if (/\bps2\b|playstation\s*2/.test(lower)) return "ps2";
   if (/\bps1\b|\bpsx\b|\bpsx\b|playstation\b/.test(lower)) return "ps1";
   if (/\bwii\b/.test(lower)) return "wii";
+  if (/saturn/.test(lower)) return "saturn";
+  if (/dreamcast/.test(lower) || /\.(gdi|cdi)$/.test(lower)) return "dreamcast";
+  if (/sega[\s_-]?cd|mega[\s_-]?cd/.test(lower)) return "segacd";
   if (/\.(cue|bin)$/.test(lower)) return "ps1";
   if (/\.iso$/.test(lower)) return undefined; // too ambiguous
   return undefined;
 }
 
-export type ImageKind = "iso" | "cue" | "bin" | "chd" | "rvz" | "folder" | "other";
+export type ImageKind = "iso" | "cue" | "bin" | "gdi" | "chd" | "rvz" | "folder" | "other";
 
 export function imageKind(pathName: string, isDir = false): ImageKind {
   if (isDir) return "folder";
   const e = extOf(pathName);
   if (e === ".iso" || e === ".gcm" || e === ".xiso") return "iso";
   if (e === ".cue" || e === ".ccd") return "cue";
+  if (e === ".gdi") return "gdi";
   if (e === ".bin" || e === ".img") return "bin";
   if (e === ".chd") return "chd";
   if (e === ".rvz" || e === ".wbfs" || e === ".wia") return "rvz";
@@ -162,8 +199,8 @@ export function chdmanKindFor(platform: GamePlatform, kind: ImageKind): "cd" | "
   const p = platformById(platform);
   if (!p.canChd) return null;
   if (kind === "chd") return null;
-  if (kind === "cue" || kind === "bin") return "cd";
-  if (kind === "iso") return platform === "ps1" ? "cd" : "dvd";
+  if (kind === "cue" || kind === "bin" || kind === "gdi") return "cd";
+  if (kind === "iso") return platform === "ps1" || platform === "saturn" || platform === "segacd" || platform === "dreamcast" ? "cd" : "dvd";
   return null;
 }
 
@@ -254,5 +291,17 @@ export interface GameEntry {
   datMatch?: { datName?: string; gameName?: string; status: MatchStatus; summary: string };
   addedAt: number;
   source: "rip" | "import";
+  /** v0.6: Redump verification label (verified / unknown / bad). */
+  verify?: import("./redump").VerifyLabel;
+  /** v0.6: playlist for this game's disc set. */
+  m3uPath?: string;
+  /** v0.6: per-game profile (resolution, widescreen, controller, achievements). */
+  profile?: import("./gameProfile").GameProfile;
+  /** v0.6: playtime from launch to exit, in seconds. */
+  playSeconds?: number;
+  lastPlayedAt?: number;
+  playSessions?: number;
+  /** v0.6: CHD made from this image by "Compress to CHD". */
+  chdPath?: string;
 }
 

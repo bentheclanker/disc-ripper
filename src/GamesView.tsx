@@ -4,9 +4,13 @@ import { PLATFORMS, emulatorsFor, platformById, type GameEntry, type GamePlatfor
 import { formatBytes } from "../shared/duration";
 import { EMULATORS, type EmulatorId } from "../shared/games";
 import { EmuLaunchDialog } from "./EmuLaunchDialog";
+import { DiscSetsPanel, GameActionsV6, LibraryGridV6, RedumpPanel, SavesPanel, SteamPanel } from "./GameExtras";
+import type { Settings } from "../shared/types";
 
 const api = () => window.spindle;
 const idle: GameJobState = { stage: "idle", percent: 0, stageLabel: "", outputs: [], warnings: [] };
+
+type GamesTab = "library" | "rip" | "import" | "sets" | "saves" | "steam";
 
 export function GamesView({
   initialTab,
@@ -15,15 +19,19 @@ export function GamesView({
   busyMovie,
   onPatchDir,
   onPatchChd,
+  settings,
+  onSettings,
 }: {
-  initialTab?: "library" | "rip" | "import";
+  initialTab?: GamesTab;
   gamesDir: string;
   compressToChd: boolean;
   busyMovie: boolean;
   onPatchDir: () => void;
   onPatchChd: (on: boolean) => void;
+  settings?: Settings;
+  onSettings?: (s: Settings) => void;
 }) {
-  const [tab, setTab] = useState<"library" | "rip" | "import">(initialTab || "library");
+  const [tab, setTab] = useState<GamesTab>(initialTab || "library");
   const [games, setGames] = useState<GameEntry[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [dats, setDats] = useState<{ name: string; version?: string; games: number }[]>([]);
@@ -106,6 +114,9 @@ export function GamesView({
         <button className={`tabbtn ${tab === "library" ? "on" : ""}`} onClick={() => setTab("library")}>Library</button>
         <button className={`tabbtn ${tab === "rip" ? "on" : ""}`} onClick={() => setTab("rip")} disabled={running}>Rip from a drive</button>
         <button className={`tabbtn ${tab === "import" ? "on" : ""}`} onClick={() => setTab("import")} disabled={running}>Import a dump</button>
+        <button className={`tabbtn ${tab === "sets" ? "on" : ""}`} onClick={() => setTab("sets")}>Disc sets</button>
+        <button className={`tabbtn ${tab === "saves" ? "on" : ""}`} onClick={() => setTab("saves")}>Saves</button>
+        <button className={`tabbtn ${tab === "steam" ? "on" : ""}`} onClick={() => setTab("steam")}>Steam</button>
       </nav>
 
       {notice && <p className="error-text">{notice}</p>}
@@ -116,24 +127,14 @@ export function GamesView({
             <div className="card-head">
               <h2>Your games</h2>
               <div className="row">
-                <button onClick={async () => { const r = await api().importDat(); if (r.ok) { await refresh(); setNotice(null); } else if (r.error) setNotice(r.error); }}>Import a Redump DAT…</button>
                 <button onClick={() => setTab("import")}>Import a dump…</button>
               </div>
             </div>
-            {dats.length ? <p className="muted small">Verifying against {dats[0].name}{dats[0].version ? ` (${dats[0].version})` : ""}, {dats[0].games} games. DATs are never bundled; you imported this file.</p> : <p className="muted small">Optional: import a Redump DAT you downloaded yourself to verify dumps by CRC32, MD5 or SHA-1. Spindle does not ship DAT files.</p>}
+            <RedumpPanel dats={dats} onChanged={refresh} />
             {games.length === 0 ? (
               <p className="muted">No games yet. Rip a PC, PlayStation or PlayStation 2 disc, or import a dump you made on the original console.</p>
             ) : (
-              <div className="game-grid">
-                {games.map((g) => (
-                  <button key={g.id} type="button" className={`game-tile ${current?.id === g.id ? "on" : ""}`} onClick={() => setSelected(g.id)}>
-                    <div className={`boxart ${g.posterPath ? "" : "ph"} plat-${g.platform}`}>{g.posterPath && !g.posterPath.startsWith("demo:") ? <img src={g.posterPath} alt="" /> : <span>{g.title.slice(0, 1)}</span>}</div>
-                    <div className="game-title">{g.title}</div>
-                    <div className="muted small">{platformById(g.platform).label}{g.year ? ` · ${g.year}` : ""}</div>
-                    {g.datMatch && <div className={`dat-badge ${g.datMatch.status}`}>{g.datMatch.status === "ok" ? "DAT match" : g.datMatch.status === "not-in-dat" ? "Not in DAT" : g.datMatch.status}</div>}
-                  </button>
-                ))}
-              </div>
+              <LibraryGridV6 games={games} selected={current?.id} onSelect={setSelected} />
             )}
           </section>
           {current && (
@@ -156,6 +157,7 @@ export function GamesView({
                 <button onClick={() => api().reveal(current.path)}>Show in folder</button>
                 <button onClick={async () => { await api().removeGame(current.id); setSelected(null); await refresh(); }}>Remove from library</button>
               </div>
+              {settings && <GameActionsV6 game={current} settings={settings} onChanged={refresh} onError={setNotice} />}
               {emulatorsFor(current.platform).length === 0 && <p className="muted small">Spindle doesn’t launch an emulator for this platform. BIOS files and emulators are never bundled.</p>}
               {emulatorsFor(current.platform).length > 0 && <p className="muted small">Emulators and BIOS files are not bundled. Install them yourself from the official site.</p>}
             </section>
@@ -244,6 +246,9 @@ export function GamesView({
           <GameProgress job={job} />
         </div>
       )}
+      {tab === "sets" && <DiscSetsPanel />}
+      {tab === "saves" && settings && <SavesPanel settings={settings} onSettings={onSettings!} />}
+      {tab === "steam" && <SteamPanel games={games} />}
       {launching && (() => {
         const g = games.find((x) => x.id === launching.gameId);
         const e = EMULATORS.find((x) => x.id === launching.emu);

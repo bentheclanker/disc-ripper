@@ -36,6 +36,8 @@ import { allowedBrowserUrl } from "../shared/browserUpscale";
 import { withRuntimeMatch } from "../shared/movieMeta";
 import { prettyDiscName } from "../shared/naming";
 import { DEMO_BATCH, DEMO_WATCH } from "./demo";
+import { GamesHub, registerGamesHub, type HubDeps } from "./gamesHub";
+import { parseLaunchGameArgs } from "../shared/steam";
 import { buildPlan, materialisePlan } from "./emuLaunch";
 import { emulatorLaunchArgs, planEmuUpscale, type EmuUpscaleOverride } from "../shared/emuUpscale";
 import type { EmulatorId } from "../shared/games";
@@ -59,7 +61,7 @@ const MIN_FEATURE_SEC = Number(process.env.SPINDLE_MIN_FEATURE_SEC) || 20 * 60;
 if (!AUTO && !app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => showWindow());
+  app.on("second-instance", (_e, argv) => { if (!handleLaunchGameArgs(argv)) showWindow(); });
 }
 if (process.platform === "win32") app.setAppUserModelId("com.bentheclanker.spindle");
 
@@ -82,6 +84,16 @@ let watchService: WatchService | null = null;
 let batch: BatchRunner;
 let batchState: BatchState | null = null;
 let hwReport: HardwareReport | null = null;
+let hub: GamesHub;
+/** Steam shortcuts start Spindle with --launch-game=<id>; start that game in its emulator. */
+let pendingLaunch: string[] | null = null;
+function handleLaunchGameArgs(argv: string[]): boolean {
+  const req = parseLaunchGameArgs(argv);
+  if (!req) return false;
+  if (!hub) { pendingLaunch = argv; return true; }
+  void hub.launch(req.gameId, req.emulatorId).then((r) => { if (!r.ok) log(`Steam shortcut launch failed: ${r.error}`); });
+  return true;
+}
 let jobKind: "rip" | "shrink" = "rip";
 let jobName = "";
 const allowedReveal = new Set<string>();
@@ -136,6 +148,7 @@ async function toolReport(): Promise<ToolReport> {
     bundledHandbrake: bundledExe("handbrake", bundle),
     bundledChdman: bundledExe("chdman", bundle),
     dolphinToolPath: s.emulatorPaths?.dolphinTool,
+    chdmanPath: s.chdmanPath,
   });
   return { tools, trackRule: trackRule() };
 }
@@ -485,6 +498,15 @@ app.whenReady().then(async () => {
   secrets = new SecretStore(path.join(app.getPath("userData"), "secrets.json"), safeStorage);
   library = new GameLibrary(path.join(app.getPath("userData"), "games.json"));
   loadImportedDats();
+  hub = new GamesHub({
+    library, store, secrets, dats: importedDats, demo: DEMO, win: () => win, send,
+    hardware: () => hardware(),
+    displayHeight: () => { try { const dd = screen.getPrimaryDisplay(); return Math.round(dd.size.height * (dd.scaleFactor || 1)); } catch { return undefined; } },
+    chdmanPath: async () => (await toolReport()).tools.chdman.path,
+    log,
+    demoGames: DEMO_GAMES,
+  });
+  registerGamesHub(hub, hub.deps);
   if (DEMO) {
     const demoPatch: Partial<import("../shared/types").Settings> = {
       acknowledgedNotice: argVal("notice") !== "show",
@@ -495,6 +517,17 @@ app.whenReady().then(async () => {
     if (DEMO_SCENARIO === "movie-details") demoPatch.movieDetails = true;
     store.set(demoPatch);
     if (!library.list().length) for (const g of DEMO_GAMES) library.upsert(g);
+    if (DEMO_SCENARIO === "saves") {
+      store.set({
+        saveSyncDir: "C:\\Users\\Ben\\OneDrive\\Spindle Saves",
+        deviceName: "Living-room PC",
+        saveRoots: [
+          { emulator: "duckstation", kind: "save", dir: "C:\\Users\\Ben\\Documents\\DuckStation\\memcards" },
+          { emulator: "duckstation", kind: "state", dir: "C:\\Users\\Ben\\Documents\\DuckStation\\savestates" },
+          { emulator: "pcsx2", kind: "save", dir: "C:\\Users\\Ben\\Documents\\PCSX2\\memcards" },
+        ],
+      });
+    }
   }
 
   background = new Background({
@@ -574,6 +607,7 @@ app.whenReady().then(async () => {
     else if (kind === "makemkv") store.set({ makemkvPath: file });
     else if (kind === "handbrake") store.set({ handbrakePath: file, useBundledHandbrake: false });
     else if (kind === "dolphinTool") store.set({ emulatorPaths: { ...store.get().emulatorPaths, dolphinTool: file } });
+    else if (kind === "chdman") store.set({ chdmanPath: file });
     else store.set({ emulatorPaths: { ...store.get().emulatorPaths, [kind]: file } });
     return toolReport();
   });
@@ -588,6 +622,8 @@ app.whenReady().then(async () => {
       : kind === "tmdb" ? TMDB_API_URL
       : kind === "igdb" ? IGDB_DEV_URL
       : kind === "screenscraper" ? SCREENSCRAPER_URL
+      : kind === "retroachievements" ? "https://retroachievements.org/controlpanel.php"
+      : kind === "mame" ? "https://www.mamedev.org/release.html"
       : emu?.officialUrl;
     if (url) return shell.openExternal(url);
   });
@@ -750,7 +786,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("app:hideToTray", () => { background.ensureTray(); win?.hide(); });
 
 
-  ipcMain.handle("secrets:status", (): SecretStatus => ({ available: DEMO ? true : secrets.available, keys: DEMO ? { tmdb: true, igdbClientId: false, igdbClientSecret: false, screenscraperUser: false, screenscraperPassword: false } : secrets.status() }));
+  ipcMain.handle("secrets:status", (): SecretStatus => ({ available: DEMO ? true : secrets.available, keys: DEMO ? { tmdb: true, igdbClientId: false, igdbClientSecret: false, screenscraperUser: false, screenscraperPassword: false, screenscraperDevId: false, screenscraperDevPassword: false, raApiKey: false } : secrets.status() }));
   ipcMain.handle("secrets:set", (_e, id: SecretId, value: string) => {
     if (DEMO) return { ok: true };
     return secrets.set(id, String(value || ""));
@@ -893,65 +929,13 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
   ipcMain.handle("games:cancel", () => gameHandle?.cancel());
-  const displayHeight = () => {
-    try {
-      const d = screen.getPrimaryDisplay();
-      return Math.round(d.size.height * (d.scaleFactor || 1));
-    } catch {
-      return undefined;
-    }
-  };
-  const launchTarget = (id: string, emulatorId?: string) => {
-    const entry = library.get(String(id)) || (DEMO ? DEMO_GAMES.find((g) => g.id === id) : undefined);
-    if (!entry) return { error: "That game is not in the library." } as const;
-    const emuList = emulatorsFor(entry.platform);
-    const wanted = emulatorId ? emuList.find((e) => e.id === emulatorId) || (DEMO ? EMULATORS.find((e) => e.id === emulatorId) : undefined) : emuList[0];
-    if (!wanted) return { error: "Spindle doesn't launch an emulator for this platform." } as const;
-    return { entry, wanted } as const;
-  };
-  const overrideFor = (emu: EmulatorId, o?: EmuUpscaleOverride): EmuUpscaleOverride => o || store.get().emuUpscale?.[emu] || { mode: "auto" };
+  // v0.5/v0.6 launch: hardware auto-tune + per-game profile, m3u for disc sets, playtime from launch to exit.
   ipcMain.handle("games:upscalePlan", async (_e, id: string, emulatorId?: string, override?: EmuUpscaleOverride) => {
-    const t = launchTarget(id, emulatorId);
-    if ("error" in t) return { ok: false, error: t.error };
-    const hw = (await hardware()).detect;
-    const o = overrideFor(t.wanted.id, override);
-    if (DEMO) {
-      const demoBase: Partial<Record<EmulatorId, string>> = {
-        rpcs3: "Core:\n  PPU Decoder: Recompiler (LLVM)\nVideo:\n  Renderer: Vulkan\n  Resolution Scale: 100\n  Output Scaling Mode: Bilinear\nAudio:\n  Renderer: Cubeb\n",
-        xemu: "[general]\nshow_welcome = false\n\n[display.quality]\nsurface_scale = 1\n",
-      };
-      const demoCtx = t.wanted.id === "duckstation"
-        ? { serial: "SCUS-94163", perGamePath: "C:\\Users\\you\\Documents\\DuckStation\\gamesettings\\SCUS-94163.ini" }
-        : demoBase[t.wanted.id] ? { baseConfig: demoBase[t.wanted.id], baseConfigPath: t.wanted.id === "xemu" ? "%APPDATA%\\xemu\\xemu\\xemu.toml" : "RPCS3\\config\\config.yml" } : {};
-      return { ok: true, plan: planEmuUpscale(t.wanted.id, hw, o, { displayHeight: 1440, ...demoCtx }) };
-    }
-    const exe = findEmulator(t.wanted, store.get().emulatorPaths?.[t.wanted.id]);
-    return { ok: true, plan: buildPlan({ emulator: t.wanted.id, exe, gamePath: t.entry.path, hw, override: o, displayHeight: displayHeight() }) };
+    const p = await hub.planFor(id, emulatorId, override);
+    if (!p.ok) return { ok: false, error: p.error };
+    return { ok: true, plan: p.plan };
   });
-
-  ipcMain.handle("games:launch", async (_e, id: string, emulatorId?: string, override?: EmuUpscaleOverride) => {
-    const t = launchTarget(id, emulatorId);
-    if ("error" in t) return { ok: false, error: t.error };
-    const { entry, wanted } = t;
-    if (override) store.set({ emuUpscale: { ...(store.get().emuUpscale || {}), [wanted.id]: { ...override, allowPerGame: false } } });
-    if (DEMO) return { ok: true };
-    const exe = findEmulator(wanted, store.get().emulatorPaths?.[wanted.id]);
-    if (!exe) return { ok: false, error: `${wanted.label} isn't installed. Download it from the official site and optionally set its path in Options. BIOS files are not bundled.` };
-    if (!fs.existsSync(entry.path)) return { ok: false, error: "The dumped image is missing." };
-    let args: string[];
-    try {
-      const plan = buildPlan({ emulator: wanted.id, exe, gamePath: entry.path, hw: (await hardware()).detect, override: overrideFor(wanted.id, override), displayHeight: displayHeight() });
-      const cfg = materialisePlan(plan, path.join(app.getPath("userData"), "emulator-overrides"), entry.id);
-      args = emulatorLaunchArgs(wanted.id, entry.path, plan, cfg);
-      log(`Launching ${wanted.label}: ${plan.summary} (${plan.method})`);
-    } catch (err) {
-      return { ok: false, error: `Couldn't prepare the upscaling settings: ${(err as Error).message}` };
-    }
-    const child = spawn(exe, args, { detached: true, stdio: "ignore", cwd: path.dirname(exe) });
-    child.on("error", () => undefined);
-    child.unref();
-    return { ok: true };
-  });
+  ipcMain.handle("games:launch", (_e, id: string, emulatorId?: string, override?: EmuUpscaleOverride) => hub.launch(id, emulatorId, override));
 
   protocol.handle(MEDIA_SCHEME, handleMediaRequest);
   player = registerPlayer({
@@ -980,6 +964,7 @@ app.whenReady().then(async () => {
 
   // Demo hardware is an RTX 5060 box: show the settings auto-tune would pick there.
   if (DEMO_SCENARIO === "ready" || DEMO_SCENARIO === "games") await applyHardware().catch(() => undefined);
+  if (!AUTO) handleLaunchGameArgs(pendingLaunch || process.argv);
   createWindow();
   if (!AUTO || argv.includes("--tray")) background.ensureTray();
   if (!DEMO && !AUTO) background.applyLoginItem(store.get().startWithWindows);

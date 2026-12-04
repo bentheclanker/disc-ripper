@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DiscRead, SecretStatus, ToolReport } from "../shared/api";
 import { formatBytes, formatDuration } from "../shared/duration";
+import { RaCheck } from "./GameExtras";
 import { prettyDiscName } from "../shared/naming";
 import { AUDIO_MODES, ENCODERS, QUALITY_MAX, QUALITY_MIN, SIZE_PRESETS, estimateOutputBytes, formatSaved, sizePresetById, type EstimateInput } from "../shared/size";
 import type { AudioMode, DriveInfo, EncoderId, JobState, MkvInfo, Settings, SizePresetId, TitleInfo } from "../shared/types";
@@ -71,7 +72,7 @@ export function App() {
   const [aiRequest, setAiRequest] = useState<{ path: string; n: number } | null>(null);
   const playFile = (p: string) => { setSection("player"); setPlayRequest({ path: p, n: Date.now() }); };
   const upscaleFile = (p: string) => { setSection("player"); setAiRequest({ path: p, n: Date.now() }); };
-  const [gameTab, setGameTab] = useState<"library" | "rip" | "import">("library");
+  const [gameTab, setGameTab] = useState<"library" | "rip" | "import" | "sets" | "saves" | "steam">("library");
   const [picked, setPicked] = useState<PickedMovie | null>(null);
   const [secrets, setSecrets] = useState<SecretStatus | null>(null);
   const [showOptions, setShowOptions] = useState(false);
@@ -115,10 +116,11 @@ export function App() {
       setVersion(i.version);
       setDemo(i.demo);
       setPlatform(i.platform);
-      if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import") {
+      if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import" || ["sets", "saves", "steam"].includes(i.demoScenario || "")) {
         setSection("games");
         if (i.demoScenario === "games-rip") setGameTab("rip");
         if (i.demoScenario === "games-import") setGameTab("import");
+        if (i.demoScenario === "sets" || i.demoScenario === "saves" || i.demoScenario === "steam") setGameTab(i.demoScenario);
       }
       if (i.demoScenario === "shrink" || i.demoScenario === "shrink-done") {
         setTab("shrink");
@@ -242,7 +244,7 @@ export function App() {
       },
       showAdvanced: setShowAdvanced,
       setSection,
-      setGameTab: (t: "library" | "rip" | "import") => {
+      setGameTab: (t: "library" | "rip" | "import" | "sets" | "saves" | "steam") => {
         setSection("games");
         setGameTab(t);
       },
@@ -608,11 +610,13 @@ export function App() {
           busyMovie={busy && job.kind !== "game"}
           onPatchDir={async () => { const f = await api().chooseFolder(); if (f) await patch({ gamesDir: f }); }}
           onPatchChd={(on) => void patch({ compressToChd: on })}
+          settings={settings ?? undefined}
+          onSettings={setSettings}
         />
       )}
       {showOptions && settings && (
         <OptionsModal
-          settings={settings}
+          settings={settings ?? undefined}
           tools={tools!}
           secrets={secrets}
           onClose={() => setShowOptions(false)}
@@ -815,6 +819,16 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
   const [igdbId, setIgdbId] = useState("");
   const [igdbSecret, setIgdbSecret] = useState("");
   const api = () => window.spindle;
+  const [ssUser, setSsUser] = useState("");
+  const [ssPass, setSsPass] = useState("");
+  const [ssDev, setSsDev] = useState("");
+  const [ssDevPass, setSsDevPass] = useState("");
+  const [raKey, setRaKey] = useState("");
+  async function save2(id: import("../shared/secrets").SecretId, value: string) {
+    const r = await api().setSecret(id, value);
+    if (!r.ok) onError(r.error || "Couldn't save.");
+    await onSecrets();
+  }
   async function save(id: "tmdb" | "igdbClientId" | "igdbClientSecret", value: string) {
     const r = await api().setSecret(id, value);
     if (r.ok) {
@@ -858,8 +872,21 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
           <button className="primary" disabled={!tmdb.trim()} onClick={() => void save("tmdb", tmdb)}>Save</button>
           <button onClick={() => api().openDownload("tmdb")}>Get a key…</button>
         </div>
-        <h3>Game details</h3>
-        <p className="muted small">Optional. IGDB uses a free Twitch developer client ID and secret. ScreenScraper developer credentials are not bundled, so you can enter a title and box art by hand. Off by default.</p>
+        <h3 id="opt-games">Game details</h3>
+        <p className="muted small">Optional. IGDB uses a free Twitch developer client ID and secret. ScreenScraper needs your ScreenScraper account plus developer credentials that ScreenScraper issues to application developers (ask on their forum). Credentials are stored encrypted on this computer.</p>
+        {([
+          ["screenscraperUser", "ScreenScraper username", ssUser, setSsUser, false],
+          ["screenscraperPassword", "ScreenScraper password", ssPass, setSsPass, true],
+          ["screenscraperDevId", "ScreenScraper developer ID", ssDev, setSsDev, true],
+          ["screenscraperDevPassword", "ScreenScraper developer password", ssDevPass, setSsDevPass, true],
+        ] as const).map(([id, ph, val, setVal, pw]) => (
+          <div className="row" key={id}>
+            <input type={pw ? "password" : "text"} placeholder={ph} autoComplete="off" value={val} onChange={(e) => setVal(e.target.value)} />
+            <button disabled={!val.trim()} onClick={() => void save2(id, val).then(() => setVal(""))}>Save</button>
+            {id === "screenscraperUser" && <button onClick={() => api().openDownload("screenscraper")}>ScreenScraper…</button>}
+          </div>
+        ))}
+        <p className="muted small">Saved: IGDB {secrets?.keys.igdbClientId ? "✓" : "—"} · ScreenScraper account {secrets?.keys.screenscraperUser ? "✓" : "—"} · ScreenScraper developer {secrets?.keys.screenscraperDevId ? "✓" : "—"}</p>
         <div className="row">
           <input type="password" autoComplete="off" placeholder="IGDB / Twitch client ID" value={igdbId} onChange={(e) => setIgdbId(e.target.value)} />
           <button disabled={!igdbId.trim()} onClick={() => void save("igdbClientId", igdbId)}>Save</button>
@@ -879,6 +906,32 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
           Compress CD/DVD images to CHD with the bundled chdman
         </label>
         <p className="muted small">chdman comes from MAME and is included with its licences. DolphinTool (for RVZ) and all emulators and BIOS files are not bundled.</p>
+        <label>chdman used for CHD compression</label>
+        <div className="row">
+          <input readOnly value={tools.chdman.found ? `${tools.chdman.source === "bundled" ? "Bundled" : "Your own"} ${tools.chdman.version ?? ""} — ${tools.chdman.path}` : "Not found"} />
+          <button onClick={async () => { if (await api().browseTool("chdman")) await onTools(); }}>Choose chdman…</button>
+          {settings.chdmanPath && <button onClick={() => void onPatch({ chdmanPath: undefined })}>Use bundled</button>}
+          <button onClick={() => api().openDownload("mame")}>MAME…</button>
+        </div>
+        <h3 id="opt-ra">RetroAchievements</h3>
+        <label className="check">
+          <input type="checkbox" checked={!!settings.raEnabled} onChange={(e) => onPatch({ raEnabled: e.target.checked })} />
+          Turn on RetroAchievements in the emulator at launch (DuckStation, PCSX2; Dolphin uses its own RetroAchievements settings)
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!settings.raHardcore} disabled={!settings.raEnabled} onChange={(e) => onPatch({ raHardcore: e.target.checked })} />
+          Hardcore mode (no save states or cheats); unticked = softcore
+        </label>
+        <div className="row">
+          <input placeholder="RetroAchievements username" autoComplete="off" value={settings.raUser || ""} onChange={(e) => onPatch({ raUser: e.target.value })} />
+        </div>
+        <div className="row">
+          <input type="password" placeholder="RetroAchievements Web API key" autoComplete="off" value={raKey} onChange={(e) => setRaKey(e.target.value)} />
+          <button disabled={!raKey.trim()} onClick={() => void save2("raApiKey", raKey).then(() => setRaKey(""))}>Save key</button>
+          <button onClick={() => api().openDownload("retroachievements")}>Get key…</button>
+        </div>
+        <RaCheck />
+        <p className="muted small">The Web API key lets Spindle check the login here. You still sign in to RetroAchievements inside each emulator once; Spindle never stores your RetroAchievements password. Playtime is tracked by Spindle from launch to exit whether or not RetroAchievements is on.</p>
         <div className="row">
           <button className="primary" onClick={onClose}>Close</button>
         </div>

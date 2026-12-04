@@ -187,6 +187,7 @@ export async function detectTools(overrides: {
   bundledChdman?: string;
   dolphinToolPath?: string;
   freemkvPath?: string;
+  chdmanPath?: string;
 }): Promise<ToolStatus> {
   const status: ToolStatus = {
     makemkv: { found: false },
@@ -233,7 +234,7 @@ export async function detectTools(overrides: {
     const ver = await runCollect(hb.path, ["--version"], 15000);
     status.handbrake.version = parseHandbrakeVersion(ver.stdout + ver.stderr);
   }
-  const chd = resolveTool({ bundled: overrides.bundledChdman, preferBundled: true, system: findChdman() });
+  const chd = resolveTool({ override: overrides.chdmanPath, bundled: overrides.bundledChdman, preferBundled: true, system: findChdman() });
   if (chd.path) {
     status.chdman = { found: true, path: chd.path, source: chd.source };
     const ver = await runCollect(chd.path, [], 8000);

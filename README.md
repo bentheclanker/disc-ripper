@@ -105,6 +105,17 @@ Real-ESRGAN (realesr-animevideov3 ×2/×3/×4 for animation and older video, or 
 - When you insert a disc, Spindle **asks each time**: Rip and shrink, Rip only, or Ignore (a small window if Spindle is in the tray). Nothing is ripped without your answer; the question times out to Ignore.
 - Watch folders keep running in the background, and a Windows notification tells you when a job finishes or fails.
 
+## New in v0.6 (Games)
+
+- **Redump verification:** hash each dump's data tracks (CRC32, MD5, SHA-1) and compare them with Redump DAT files. Import DATs yourself or press **Download DAT from Redump** (Redump's public DAT downloads; Redump staff have approved automatic downloads). Each game shows **Verified**, **Unknown** or **Bad dump**. For a CHD, Spindle extracts the data with chdman and hashes that. DATs are never bundled.
+- **CHD compression:** **Compress to CHD** in the game details converts PS1/PS2/Saturn/Dreamcast/Sega CD `.cue/.bin`, `.iso` and `.gdi` images with chdman. Spindle then extracts the CHD and compares the track hashes with the original; if they differ, the CHD is removed. Tick **Delete original after the CHD is verified** to remove the source only after that check passes. chdman (MAME, GPL) is bundled; Options › Games folder and chdman lets you point at your own copy.
+- **Multi-disc sets:** the **Disc sets** tab groups discs by "(Disc 1)"/"(Disc 2)" in titles or Redump names and writes an `.m3u` playlist (relative paths). DuckStation, PCSX2 and Dolphin are then launched with the playlist, so discs can be swapped from the emulator.
+- **Cover art and metadata:** search ScreenScraper or IGDB from **Cover art & details…**; the chosen cover is cached in Spindle's own folder and shown in the library grid (with a search box and platform filter). Credentials go in Options › Game details and are stored encrypted.
+- **Per-game profiles:** **Per-game profile…** sets internal resolution, sharpening, widescreen, controller (port 1) and RetroAchievements for one game. The profile is layered on top of the hardware auto-tune and your per-emulator upscaling choice, and goes through the same per-launch override files/flags. DuckStation profile settings are only written to its per-game file when you tick "Save DuckStation per-game settings" in the launch dialog (an existing file is backed up first).
+- **Steam shortcuts:** the **Steam** tab adds games as non-Steam shortcuts in `shortcuts.vdf` (binary VDF) with portrait grid art, after backing up the file. Shortcuts start the game through Spindle (`--launch-game=<id>`), so profiles and playtime still apply. Spindle refuses to write while Steam is running. Newer Steam versions may assign their own shortcut ids, in which case the art may need setting in Steam ("Manage › Set custom artwork").
+- **RetroAchievements and playtime:** Options › RetroAchievements takes your user name and Web API key (login check only), and turns on hardcore or softcore in DuckStation and PCSX2 at launch where they support per-launch settings. You still sign in inside each emulator. Spindle tracks playtime per game from launch to exit.
+- **Save syncing:** the **Saves** tab backs up emulator saves and save states, with versions, to a folder you choose (OneDrive, Dropbox, a NAS share…). Each PC remembers the last version it shared; if a save changed on two PCs, Spindle keeps both and asks which one to keep. Sync runs on **Sync now** and after a game closes.
+
 ## Games
 
 - **Rip from a PC drive:** PC game discs (ISO), PlayStation (raw BIN/CUE, 2352-byte sectors, with subchannel data if the drive allows it) and PlayStation 2 (ISO from a DVD or CD). No DRM or encryption circumvention.
@@ -139,6 +150,8 @@ npm run smoke       # end-to-end run of the real app under Xvfb with fake makemk
 npm run smoke:player # real libVLC playback under Xvfb (Linux system libvlc + shim): tracks, shortcuts, FSR/Anime4K, compare, DVD folders
 npm run screenshots # UI screenshots in demo mode under Xvfb (01–19)
 npm run screenshots:v5 # v0.5 screenshots 20–42 (browser shots use real WebGL2; 24–27 are real freemkv runs)
+npm run smoke:games-v6 # v0.6: real chdman CHD + verify, Redump ZIP DAT, .m3u, Steam shortcuts.vdf with backup, two-PC save sync
+npm run screenshots:v6 # v0.6 screenshots 43–51 (demo UI)
 npm run smoke:browser # Browser tab: live FSR/Anime4K on a local page, cross-origin and Clear Key EME pages detected
 npm run smoke:freemkv # real freemkv CLI (FREEMKV_BIN, not bundled) ripping an authored test DVD folder, rip only and rip+shrink
 npm run smoke:background # batch of two discs, disc question in the window and from the tray, watch folder once-only

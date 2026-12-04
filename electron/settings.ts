@@ -39,6 +39,11 @@ export function defaultSettings(videosDir: string): Settings {
     notifications: true,
     batchPattern: "{disc}",
     batchUnsure: "rip-best",
+    chdDeleteOriginal: false,
+    raEnabled: false,
+    raHardcore: false,
+    saveSyncKeep: 10,
+    saveRoots: [],
   };
 }
 
@@ -86,6 +91,7 @@ export const SETTINGS_KEYS: (keyof Settings)[] = [
   "ripEngine", "freemkvPath", "hwAuto", "encoderSpeed", "parallelJobs", "esrganTile",
   "watchEnabled", "watchFolders", "watchStableSec", "closeToTray", "startWithWindows", "discPrompt", "notifications",
   "batchPattern", "batchUnsure",
+  "chdmanPath", "chdDeleteOriginal", "raEnabled", "raHardcore", "raUser", "saveSyncDir", "saveSyncKeep", "deviceName", "saveRoots", "steamPath",
 ];
 
 export class SettingsStore {

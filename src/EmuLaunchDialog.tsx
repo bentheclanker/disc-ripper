@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { EMU_SPECS, scaleLabel, outputHeight, type EmuUpscaleOverride, type EmuUpscalePlan } from "../shared/emuUpscale";
 import type { EmulatorInfo, GameEntry } from "../shared/games";
+import type { SettingKV } from "../shared/gameProfile";
 
 const api = () => window.spindle;
 
@@ -16,11 +17,13 @@ export function EmuLaunchDialog({ game, emu, onClose, onError }: { game: GameEnt
   const [override, setOverride] = useState<EmuUpscaleOverride | undefined>(undefined);
   const [plan, setPlan] = useState<EmuUpscalePlan | null>(null);
   const [busy, setBusy] = useState(false);
+  const [x, setX] = useState<{ extra?: { kv: SettingKV[]; cli: string[]; notes: string[] }; launchPath?: string; m3u?: boolean }>({});
   const spec = EMU_SPECS[emu.id];
 
   useEffect(() => {
     let live = true;
-    void api().upscalePlan(game.id, emu.id, override).then((r) => {
+    void api().launchPlanV6(game.id, emu.id, override).then((r) => {
+      if (live && r.ok) setX({ extra: r.extra, launchPath: r.launchPath, m3u: r.m3u });
       if (!live) return;
       if (r.ok && r.plan) {
         setPlan(r.plan);
@@ -33,7 +36,7 @@ export function EmuLaunchDialog({ game, emu, onClose, onError }: { game: GameEnt
   const set = (o: Partial<EmuUpscaleOverride>) => setOverride((cur) => ({ ...(cur || { mode: "auto" }), ...o }));
   const launch = async () => {
     setBusy(true);
-    const r = await api().launchGame(game.id, emu.id, override);
+    const r = await api().launchGameV6(game.id, emu.id, override);
     setBusy(false);
     if (!r.ok) onError(r.error || "Couldn't launch.");
     else onClose();
@@ -79,10 +82,20 @@ export function EmuLaunchDialog({ game, emu, onClose, onError }: { game: GameEnt
                 <label className="check"><input type="checkbox" checked={!!override?.allowPerGame} onChange={(e) => set({ allowPerGame: e.target.checked })} /> Save DuckStation per-game settings{plan.perGame.path ? ` (${plan.perGame.path})` : ""}</label>
               )}
             </fieldset>
+            {x.m3u && <p className="small m3u-note">Disc set: launches the playlist <code>{x.launchPath}</code>, so the emulator can swap discs.</p>}
+            {(x.extra && (x.extra.kv.length > 0 || x.extra.cli.length > 0)) && (
+              <div className="profile-extra">
+                <strong>Per-game profile</strong>
+                <ul className="small">
+                  {x.extra.kv.map((k) => <li key={`${k.section}/${k.key}`}><code>[{k.section}] {k.key} = {k.value}</code></li>)}
+                  {x.extra.cli.map((c) => <li key={c}><code>{c}</code></li>)}
+                </ul>
+              </div>
+            )}
             {plan.args.length > 0 && <pre className="emu-cmd">{cmd}</pre>}
             {plan.tempConfig && <details><summary>Generated {plan.tempConfig.ext.toUpperCase()} settings</summary><pre className="emu-cmd">{plan.tempConfig.content.length > 1200 ? plan.tempConfig.content.split("\n").filter((l) => /upscale|CAS|surface_scale|Resolution Scale|Output Scaling|FidelityFX|^\[|^Video/.test(l)).join("\n") : plan.tempConfig.content}</pre></details>}
             <ul className="emu-notes small">
-              {plan.notes.map((n) => <li key={n}>{n}</li>)}
+              {[...plan.notes, ...(x.extra?.notes || [])].map((n) => <li key={n}>{n}</li>)}
             </ul>
             <p className="muted small">{spec.how} Your global emulator settings are never edited.</p>
           </>
