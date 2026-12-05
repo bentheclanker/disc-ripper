@@ -5,7 +5,7 @@ import { crc32 } from "node:zlib";
 import type { FileHash } from "./dat";
 
 /** Stream a file and return CRC32, MD5, SHA-1 and size. */
-export async function hashFile(file: string): Promise<FileHash> {
+export async function hashFile(file: string, opts?: { onProgress?: (bytes: number) => void; isCancelled?: () => boolean }): Promise<FileHash> {
   const md5 = createHash("md5");
   const sha1 = createHash("sha1");
   let crc = 0;
@@ -16,6 +16,8 @@ export async function hashFile(file: string): Promise<FileHash> {
     sha1.update(buf);
     crc = crc32(buf, crc) >>> 0;
     size += buf.length;
+    opts?.onProgress?.(size);
+    if (opts?.isCancelled?.()) throw new Error("cancelled");
   }
   return {
     name: basename(file),

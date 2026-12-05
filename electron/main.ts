@@ -26,6 +26,7 @@ import { Background, trayIconPath } from "./background";
 import { BatchRunner } from "./batch";
 import { DiscWatcher, type DriveMedia } from "./discWatch";
 import { scanWithFreemkv } from "./freemkvEngine";
+import { minutesText, timeoutsFrom } from "../shared/driveWait";
 import { detectHardware, type HardwareReport } from "./hardware";
 import { WatchService } from "./watchFolders";
 import { FREEMKV_URL, freemkvSource } from "../shared/freemkv";
@@ -35,7 +36,9 @@ import { newWatchFolder, type WatchFolder } from "../shared/watch";
 import { allowedBrowserUrl } from "../shared/browserUpscale";
 import { withRuntimeMatch } from "../shared/movieMeta";
 import { prettyDiscName } from "../shared/naming";
-import { DEMO_BATCH, DEMO_WATCH } from "./demo";
+import { DEMO_BATCH, DEMO_WATCH, demoFolder } from "./demo";
+import { FolderCompressor } from "./folderCompress";
+import type { FolderOptions, FolderState } from "../shared/folderChd";
 import { GamesHub, registerGamesHub, type HubDeps } from "./gamesHub";
 import { parseLaunchGameArgs } from "../shared/steam";
 import { buildPlan, materialisePlan } from "./emuLaunch";
@@ -51,7 +54,18 @@ const DEMO_SCENARIO = (argVal("demo-scenario") as DemoScenario | undefined) ?? (
 const DEMO = Boolean(DEMO_SCENARIO);
 const AUTO = argVal("automation");
 
-const log = (m: string) => console.log(`[spindle] ${m}`);
+let logFile: string | undefined;
+/** Console plus a small rolling log file in the user-data folder (spindle.log), so a failed run can be examined later. */
+const log = (m: string) => {
+  console.log(`[spindle] ${m}`);
+  try {
+    if (!logFile && app.isReady()) {
+      logFile = path.join(app.getPath("userData"), "spindle.log");
+      try { if (fs.statSync(logFile).size > 1_000_000) fs.renameSync(logFile, `${logFile}.1`); } catch { /* none yet */ }
+    }
+    if (logFile) fs.appendFileSync(logFile, `${new Date().toISOString()} ${m}\n`);
+  } catch { /* logging must never break the app */ }
+};
 const HIDDEN = startsHidden(argv);
 const BROWSER_PARTITION = "persist:spindle-browser";
 // Tests use short sample discs; real movies are at least 20 minutes.
@@ -82,6 +96,8 @@ let background: Background;
 let discWatcher: DiscWatcher;
 let watchService: WatchService | null = null;
 let batch: BatchRunner;
+let folderCompressor: FolderCompressor;
+let demoFolderState: FolderState | null = null;
 let batchState: BatchState | null = null;
 let hwReport: HardwareReport | null = null;
 let hub: GamesHub;
@@ -151,6 +167,11 @@ async function toolReport(): Promise<ToolReport> {
     chdmanPath: s.chdmanPath,
   });
   return { tools, trackRule: trackRule() };
+}
+
+function discTimeouts() {
+  const st = store?.get();
+  return timeoutsFrom({ driveListSec: st?.driveListTimeoutSec, discScanSec: st?.discScanTimeoutSec, driveReadySec: st?.driveReadyWaitSec });
 }
 
 function collectMakemkv(exe: string, args: string[], timeoutMs: number): Promise<{ text: string; code: number | null; timedOut: boolean }> {
@@ -285,10 +306,12 @@ async function listDrivesAny(): Promise<{ drives: DriveInfo[]; error?: string }>
   }
   if (!tools?.makemkv.path) await toolReport();
   if (!tools?.makemkv.path) return { drives: [], error: "MakeMKV isn't installed yet." };
-  const r = await collectMakemkv(tools.makemkv.path, driveListArgs(), 120000);
+  const tmo = discTimeouts();
+  const r = await collectMakemkv(tools.makemkv.path, driveListArgs(), tmo.driveListSec * 1000);
+  if (r.timedOut) log(`makemkvcon drive list timed out after ${tmo.driveListSec}s`);
   const drives = (lastDrives = parseDrives(r.text));
   const problems = parseDiscInfo(r.text).problems;
-  return { drives, error: problems[0] };
+  return { drives, error: problems[0] || (r.timedOut ? `MakeMKV took longer than ${minutesText(tmo.driveListSec)} to list the drives. Allow more time in Options › Disc reading timeouts, or close other programs using the drive.` : undefined) };
 }
 
 async function readDiscAny(driveIndex: number): Promise<DiscRead & { error?: string }> {
@@ -305,7 +328,7 @@ async function readDiscAny(driveIndex: number): Promise<DiscRead & { error?: str
     if (!tools?.freemkv?.path) return { ...empty, error: NO_FREEMKV };
     const d = lastDrives.find((x) => x.index === driveIndex);
     if (!d) return { ...empty, error: "Refresh the drive list first." };
-    const r = await scanWithFreemkv(tools.freemkv.path, sourceFor(d));
+    const r = await scanWithFreemkv(tools.freemkv.path, sourceFor(d), discTimeouts().discScanSec * 1000);
     for (const l of r.log.split("\n").filter(Boolean).slice(-40)) send("job:log", l);
     const minSec = store.get().minLengthSec;
     const disc = { ...r.disc, titles: r.disc.titles.filter((t) => !t.durationSec || t.durationSec >= minSec || r.disc.titles.length === 1) };
@@ -315,8 +338,11 @@ async function readDiscAny(driveIndex: number): Promise<DiscRead & { error?: str
     return { disc, pick: pickMainTitle(disc.titles, { minFeatureSec: MIN_FEATURE_SEC }), error: undefined };
   }
   if (!tools?.makemkv.path) return { ...empty, error: "MakeMKV isn't installed yet." };
-  const r = await collectMakemkv(tools.makemkv.path, discInfoArgs(driveIndex, store.get().minLengthSec), 600000);
-  if (r.timedOut) return { ...empty, error: "Reading the disc took too long. Clean the disc and try again." };
+  const tmo = discTimeouts();
+  const t0 = Date.now();
+  const r = await collectMakemkv(tools.makemkv.path, discInfoArgs(driveIndex, store.get().minLengthSec), tmo.discScanSec * 1000);
+  log(`makemkvcon info disc:${driveIndex} took ${Math.round((Date.now() - t0) / 1000)}s${r.timedOut ? " and was stopped (timeout)" : ""}, exit ${r.code}`);
+  if (r.timedOut) return { ...empty, error: `Reading the disc took longer than ${minutesText(tmo.discScanSec)}, so Spindle stopped it. Protected discs can be slow: allow more time in Options › Disc reading timeouts, or clean the disc and try again.` };
   const disc = parseDiscInfo(r.text);
   if (!disc.titles.length) {
     return { ...empty, disc, error: disc.problems[0] || "No titles were found. Check the disc is a readable DVD." };
@@ -391,7 +417,9 @@ async function beginRip(a: StartJobArgs, opts: RipOptions = {}): Promise<{ ok: b
     },
     { onState: setJobState, onLog: (l) => send("job:log", l) },
   );
+  log(`Rip started: "${name}" title ${a.titleIndex} on drive ${a.driveIndex} with ${eng}${batch?.active ? " (batch)" : ""}${shrink ? ", then shrink" : ""}`);
   void job.done.then(async (end) => {
+    log(`Rip ended: "${name}" ${end.stage}${end.error ? ` — ${end.error}` : ""}`);
     for (const p of end.outputs) allowReveal(p);
     if (end.stage === "done" && s.ejectWhenDone && !batch.active) {
       const ok = await ejectAny(a.driveIndex);
@@ -517,6 +545,7 @@ app.whenReady().then(async () => {
     if (DEMO_SCENARIO === "movie-details") demoPatch.movieDetails = true;
     store.set(demoPatch);
     if (!library.list().length) for (const g of DEMO_GAMES) library.upsert(g);
+    if (DEMO_SCENARIO === "folder" || DEMO_SCENARIO === "folder-done") demoFolderState = demoFolder(DEMO_SCENARIO);
     if (DEMO_SCENARIO === "saves") {
       store.set({
         saveSyncDir: "C:\\Users\\Ben\\OneDrive\\Spindle Saves",
@@ -544,10 +573,18 @@ app.whenReady().then(async () => {
       watching: watchingCount(),
       batch: batch?.active ? `batch: disc ${batch.state.items.length}` : undefined,
     }),
-    onQuit: () => { job?.cancel(); watchService?.cancelAll(); },
+    onQuit: () => { folderCompressor?.cancel(); job?.cancel(); watchService?.cancelAll(); },
   });
   discWatcher = new DiscWatcher(Number(process.env.SPINDLE_DISC_POLL_MS) || 6000);
   discWatcher.on("inserted", onDiscInserted);
+  folderCompressor = new FolderCompressor({
+    chdman: async () => (await toolReport()).tools.chdman.path,
+    library,
+    onState: (st) => send("folder:state", st),
+    onLog: (l) => log(l),
+    // extract for the check in the system temp folder; the compressor falls back to the images' own folder if that is full
+    tempRoots: () => [app.getPath("temp")],
+  });
   batch = new BatchRunner({
     watcher: discWatcher,
     listDrives: async () => (await listDrivesAny()).drives,
@@ -555,8 +592,9 @@ app.whenReady().then(async () => {
     startRip: (a) => beginRip({ driveIndex: a.driveIndex, titleIndex: a.titleIndex, movieName: a.name }, { shrink: a.shrink }),
     eject: ejectAny,
     onState: (st) => { batchState = st; send("batch:state", st); background.refresh(); },
-    onLog: (l) => send("job:log", l),
+    onLog: (l) => { log(l); send("job:log", l); },
     notify: (t, b) => background.notify(t, b),
+    driveReadyMs: () => discTimeouts().driveReadySec * 1000,
   });
   if (!DEMO) {
     watchService = new WatchService({
@@ -767,6 +805,41 @@ app.whenReady().then(async () => {
     return store.set({ watchFolders: (s.watchFolders ?? []).map((f) => (f.id === id ? { ...f, outputDir: r.filePaths[0] } : f)) });
   });
   ipcMain.handle("watch:scanNow", async () => { await watchService?.tick(); return watchInfo(); });
+  ipcMain.handle("folder:pick", async () => {
+    const r = DEMO ? { canceled: false, filePaths: ["H:\\5. Games\\Playstation 2"] } : await dialog.showOpenDialog(win!, { title: "Choose a folder of disc images (ISO, CUE/BIN, GDI)", properties: ["openDirectory"] });
+    if (r.canceled || !r.filePaths[0]) return null;
+    allowReveal(r.filePaths[0]);
+    return r.filePaths[0];
+  });
+  ipcMain.handle("folder:get", () => demoFolderState ?? folderCompressor.state);
+  ipcMain.handle("folder:scan", (_e, folder: string, o?: Partial<FolderOptions>) => {
+    if (DEMO && demoFolderState) return demoFolderState;
+    const s = store.get();
+    const opts: Partial<FolderOptions> = {
+      recursive: o?.recursive ?? s.folderRecursive ?? false,
+      platform: o?.platform ?? "auto",
+      thresholdPercent: Math.max(0, Math.min(100, Number(o?.thresholdPercent ?? s.folderThresholdPct ?? 5))),
+      tryEverything: o?.tryEverything ?? s.folderTryEverything ?? false,
+      scanMode: (o?.scanMode ?? (s.folderFullScan ? "full" : "quick")) === "full" ? "full" : "quick",
+    };
+    store.set({ folderRecursive: opts.recursive, folderThresholdPct: opts.thresholdPercent, folderTryEverything: opts.tryEverything, folderFullScan: opts.scanMode === "full" });
+    return folderCompressor.scan(String(folder), opts);
+  });
+  ipcMain.handle("folder:run", async (_e, o?: Partial<FolderOptions>) => {
+    if (DEMO) return { ok: true };
+    if (folderCompressor.running) return { ok: false, error: "Already running." };
+    const opts: Partial<FolderOptions> = {
+      ...o,
+      thresholdPercent: Math.max(0, Math.min(100, Number(o?.thresholdPercent ?? 5))),
+      scanMode: o?.scanMode === "full" ? "full" : "quick",
+      deleteOriginals: o?.deleteOriginals === true, // never remembered: ticked fresh for each run
+    };
+    if (o) store.set({ folderRecursive: Boolean(opts.recursive), folderThresholdPct: opts.thresholdPercent, folderTryEverything: Boolean(opts.tryEverything), folderFullScan: opts.scanMode === "full" });
+    void folderCompressor.run(opts).then(() => { if (!DEMO) background.notify("Compress folder finished", folderCompressor.state.summary ? `${folderCompressor.state.summary.converted} converted, ${folderCompressor.state.summary.skipped} skipped, ${folderCompressor.state.summary.failed} failed.` : "Done."); });
+    return { ok: true };
+  });
+  ipcMain.handle("folder:cancel", () => folderCompressor.cancel());
+  ipcMain.handle("folder:reset", () => { folderCompressor.reset(); });
   ipcMain.handle("batch:get", () => batchState ?? batch.state);
   ipcMain.handle("batch:start", async (_e, o: BatchOptions) => {
     if (jobBusy()) return { ok: false, error: "A job is already running." };

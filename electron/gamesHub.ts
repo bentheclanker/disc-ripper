@@ -143,7 +143,7 @@ export class GamesHub {
     if (/\.chd$/i.test(e.path)) return { ok: false, error: "This game is already a CHD." };
     const chdman = await this.d.chdmanPath();
     if (!chdman) return { ok: false, error: "chdman wasn't found. It is bundled with Spindle; or install MAME and set its chdman in Options." };
-    const kind = chdmanKindFor(e.platform, imageKind(e.path));
+    const kind = chdmanKindFor(e.platform, imageKind(e.path), fs.existsSync(e.path) ? fs.statSync(e.path).size : undefined);
     if (!kind) return { ok: false, error: `CHD compression isn't available for ${platformById(e.platform).label} ${path.extname(e.path)} images.` };
     if (!fs.existsSync(e.path)) return { ok: false, error: "The image file is missing." };
     const originals = await hashFiles(dataFilesFor(e.path));

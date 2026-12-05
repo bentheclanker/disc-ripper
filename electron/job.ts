@@ -162,7 +162,7 @@ async function checkTracks(
   log: (l: string) => void,
 ): Promise<string[]> {
   const warnings: string[] = [];
-  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 60000);
+  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 180000);
   const got = parseScanCounts(scan.stdout + "\n" + scan.stderr);
   log(`Check: ${got.audio}/${want.audio ?? "?"} audio, ${got.subtitles}/${want.subtitles ?? "?"} subtitle tracks, ${got.chapters} chapters in the MKV`);
   if (got.audio + got.subtitles + got.chapters === 0) return warnings;
@@ -238,10 +238,22 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
       } else {
         const prog: MkvProgress = {};
         let ripText = "";
+        // MakeMKV can go quiet for many minutes while it extracts a DVD title. Spindle never kills it for that;
+        // it only says so in the log, so a long silence isn't mistaken for a hang.
+        let lastOutput = Date.now();
+        let warnedAt = 0;
+        const quiet = setInterval(() => {
+          const sec = Math.round((Date.now() - lastOutput) / 1000);
+          if (sec >= 300 && Date.now() - warnedAt >= 300_000) {
+            warnedAt = Date.now();
+            hooks.onLog(`MakeMKV hasn't printed anything for ${Math.round(sec / 60)} minutes. DVD title extraction can go quiet; Spindle is still waiting and will not stop it.`);
+          }
+        }, 30_000);
         current = runStreaming(
           req.makemkvPath,
           ripArgs(req.driveIndex, req.title.index, workDir, req.minLengthSec),
           (line) => {
+            lastOutput = Date.now();
             ripText += line + "\n";
             hooks.onLog(line);
             if (applyProgressLine(prog, line) && prog.total !== undefined) {
@@ -251,6 +263,7 @@ export function startJob(req: JobRequest, hooks: JobHooks): JobHandle {
           },
         );
         const rip = await current.done;
+        clearInterval(quiet);
         if (cancelled || rip.cancelled) return finish("cancelled");
         const summary = summariseRip(ripText);
         ripped = fs.existsSync(workDir) ? findLargestMkv(workDir) : undefined;
@@ -562,7 +575,7 @@ export async function scanMkvFile(handbrakePath: string, file: string, anyVideo 
     return { path: file, name, sizeBytes: 0, error: "That file couldn't be found." };
   }
   if (!anyVideo && !file.toLowerCase().endsWith(".mkv")) return { path: file, name, sizeBytes, error: "Only MKV files can be made smaller here." };
-  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 60000);
+  const scan = await runCollect(handbrakePath, ["-i", file, "--scan"], 180000);
   const d = parseScanDetails(scan.stdout + "\n" + scan.stderr);
   return {
     path: file,

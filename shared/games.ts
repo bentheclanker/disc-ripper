@@ -195,12 +195,23 @@ export function chdmanCreateArgs(input: string, output: string, kind: "cd" | "dv
   return [cmd, "-i", input, "-o", output];
 }
 
-export function chdmanKindFor(platform: GamePlatform, kind: ImageKind): "cd" | "dvd" | null {
+/** An 80-minute CD holds 360,000 sectors of 2048 bytes. A bigger ISO can only be a DVD. */
+export const CD_MAX_BYTES = 360_000 * 2048;
+
+/**
+ * Which chdman command fits an image: createcd for CD images, createdvd for DVD images.
+ * PS1, Saturn, Mega CD and Dreamcast ISOs are always CDs. A PS2 (or PC/other) ISO is a DVD unless it is small
+ * enough to fit on a CD (v0.6.1: before, every PS2 ISO was treated as a DVD). Without a size it stays "dvd".
+ */
+export function chdmanKindFor(platform: GamePlatform, kind: ImageKind, sizeBytes?: number, cdMaxBytes = CD_MAX_BYTES): "cd" | "dvd" | null {
   const p = platformById(platform);
   if (!p.canChd) return null;
   if (kind === "chd") return null;
   if (kind === "cue" || kind === "bin" || kind === "gdi") return "cd";
-  if (kind === "iso") return platform === "ps1" || platform === "saturn" || platform === "segacd" || platform === "dreamcast" ? "cd" : "dvd";
+  if (kind === "iso") {
+    if (platform === "ps1" || platform === "saturn" || platform === "segacd" || platform === "dreamcast") return "cd";
+    return sizeBytes !== undefined && sizeBytes > 0 && sizeBytes <= cdMaxBytes ? "cd" : "dvd";
+  }
   return null;
 }
 

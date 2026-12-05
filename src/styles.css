@@ -343,3 +343,17 @@ label.inline { display: inline-flex; align-items: center; gap: 6px; }
 .boxart.demo-cover.cover-demo-ps2 { background: linear-gradient(160deg, #2f5f6f, #101c22); }
 .boxart.demo-cover.cover-demo-wii { background: linear-gradient(160deg, #8f5a3b, #2b1d14); }
 .banner.warn > strong:first-child { flex: none; }
+
+/* ── v0.6.1: Compress folder ── */
+.card.folder { display: flex; flex-direction: column; gap: 10px; }
+.folder-opts { display: flex; flex-direction: column; gap: 10px; }
+.folder-opts label { font-size: 12.5px; }
+.folder-opts .inline { display: inline-flex; align-items: center; gap: 6px; margin-left: 6px; }
+.folder-opts .row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.mono { font-family: Consolas, "Cascadia Mono", monospace; word-break: break-all; }
+.folder-list li { grid-template-columns: 22px 1fr auto; align-items: start; }
+.folder-list li.skipped .bi-icon, .folder-list li.cancelled .bi-icon { color: var(--muted); }
+.folder-list li.compressing .bi-icon, .folder-list li.verifying .bi-icon, .folder-list li.scanning .bi-icon { color: var(--accent2); }
+.folder-list .bi-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.folder-summary { padding: 10px 12px; border-radius: 8px; background: #17402c33; border: 1px solid #17402c; }
+.folder-summary p { margin: 2px 0; }

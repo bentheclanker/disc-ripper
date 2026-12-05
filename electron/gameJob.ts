@@ -169,7 +169,8 @@ export function startGameJob(req: GameJobRequest, hooks: GameJobHooks): { done: 
       if (cancelled) return failOrCancel("cancelled");
 
       if (req.compressToChd && req.chdmanPath) {
-        const kindFor = chdmanKindFor(req.platform, imageKind(workPath, fs.existsSync(workPath) && fs.statSync(workPath).isDirectory()));
+        const isDirWork = fs.existsSync(workPath) && fs.statSync(workPath).isDirectory();
+        const kindFor = chdmanKindFor(req.platform, imageKind(workPath, isDirWork), isDirWork || !fs.existsSync(workPath) ? undefined : fs.statSync(workPath).size);
         if (!kindFor) {
           state.warnings.push("CHD compression is only used for CD or DVD images (for example PS1 or PS2).");
         } else {

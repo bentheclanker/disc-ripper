@@ -1,4 +1,5 @@
 import type { BatchOptions, BatchState } from "./batch";
+import type { FolderOptions, FolderState } from "./folderChd";
 import type { DiscChoice, DiscPromptInfo } from "./background";
 import type { HwDetect, HwTune } from "./hwtune";
 import type { WatchActivity, WatchFolder, WatchLogEntry } from "./watch";
@@ -245,6 +246,14 @@ export interface SpindleApi {
   chooseWatchOutput(id: string): Promise<Settings>;
   watchScanNow(): Promise<WatchInfo>;
   onWatchState(cb: (s: WatchInfo) => void): () => void;
+  // v0.6.1 Compress folder
+  folderPick(): Promise<string | null>;
+  folderScan(folder: string, options?: Partial<FolderOptions>): Promise<FolderState>;
+  folderState(): Promise<FolderState>;
+  folderRun(options?: Partial<FolderOptions>): Promise<{ ok: boolean; error?: string }>;
+  folderCancel(): Promise<void>;
+  folderReset(): Promise<void>;
+  onFolderState(cb: (s: FolderState) => void): () => void;
   batchState(): Promise<BatchState>;
   batchStart(o: BatchOptions): Promise<{ ok: boolean; error?: string }>;
   batchStop(): Promise<void>;

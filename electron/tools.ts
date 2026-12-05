@@ -98,7 +98,21 @@ export function freemkvCandidates(platform: string, env: Env, home: string, over
   return out;
 }
 
+/**
+ * On Windows freemkv ships two images: freemkv.exe is the desktop app (it opens a window, and with piped output it
+ * never exits), freemkv.com is the same program as a console build. Spindle must run the .com when it is there.
+ */
+export function preferConsoleBuild(file: string | undefined, exists: (p: string) => boolean = (p) => fs.existsSync(p)): string | undefined {
+  if (!file || !/freemkv\.exe$/i.test(file)) return file;
+  const com = file.replace(/\.exe$/i, ".com");
+  return exists(com) ? com : file;
+}
+
 export function findFreemkv(override?: string): string | undefined {
+  return preferConsoleBuild(findFreemkvRaw(override));
+}
+
+function findFreemkvRaw(override?: string): string | undefined {
   if (override) return firstExisting([override]);
   const names = process.platform === "win32" ? ["freemkv.exe", "freemkv-cli-x86_64-windows.exe"] : ["freemkv"];
   return firstExisting([

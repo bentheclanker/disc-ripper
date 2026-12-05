@@ -105,6 +105,16 @@ Real-ESRGAN (realesr-animevideov3 ×2/×3/×4 for animation and older video, or 
 - When you insert a disc, Spindle **asks each time**: Rip and shrink, Rip only, or Ignore (a small window if Spindle is in the tray). Nothing is ripped without your answer; the question times out to Ignore.
 - Watch folders keep running in the background, and a Windows notification tells you when a job finishes or fails.
 
+## New in v0.6.1
+
+- **Compress folder** (Games › Compress folder): pick a folder (optionally with subfolders) and Spindle converts every PS1, PS2, Saturn, Dreamcast and Sega CD image in it (`.cue/.bin`, `.gdi`, `.iso`) to CHD, **one at a time**, with progress and a Cancel button (chdman is stopped and its half-written file removed).
+  - **Skip what won't shrink:** before converting, Spindle scans each image for empty (zero-filled) sectors to estimate the saving. The quick scan samples about 256 MB spread over the image; tick *Read the whole image* for an exact count. Games whose estimated saving is under your threshold (default 5%) are skipped and say why; *Try everything* converts everything. The estimate is of empty sectors only, so it is a guide, not a promise. A game with 1–3% empty sectors (typical for big PS2 DVDs) is skipped at the default setting.
+  - **Same check as a single game:** each CHD is written under a temporary name, run through `chdman verify`, extracted and compared by hash with the original, and only then renamed to `.chd`. If it doesn't match, or isn't smaller than the original, it's removed and the original kept. Spindle also checks free space first.
+  - **Originals are kept** unless you tick *Delete the original image after its CHD has been checked* (not remembered between runs, and asks to confirm). The end summary shows converted, skipped, failed and space saved.
+  - **createcd vs createdvd:** PS1, Saturn, Dreamcast and Sega CD images use `createcd`; a PS2 ISO uses `createdvd` when it is bigger than a CD can hold (737,280,000 bytes) and `createcd` when it fits on one. Before v0.6.1 every PS2 ISO went through `createdvd`.
+  - **Bug fixed in the single-game check:** the check read `chdman info` for "Unit Size: 2048 bytes", but chdman prints "2,048". A PS2 DVD CHD was therefore extracted as a CD, which failed and removed a good CHD. It now goes by chdman's `DVD ` metadata tag.
+- **Batch ripping no longer gives up on a slow or spinning-up drive:** Spindle now waits for a drive that MakeMKV still reports as "loading" (default 2 minutes, Options › Disc reading timeouts), retries a disc that couldn't be opened because the drive wasn't ready, uses longer limits for listing drives (5 min) and scanning a disc (30 min, were 2 and 10), and says what happened and what to change when a limit is hit. A rip in progress is never stopped for being quiet; if MakeMKV prints nothing for five minutes, the log says Spindle is still waiting. Spindle also keeps `spindle.log` in its settings folder, and prefers `freemkv.com` over the GUI `freemkv.exe` next to it.
+
 ## New in v0.6 (Games)
 
 - **Redump verification:** hash each dump's data tracks (CRC32, MD5, SHA-1) and compare them with Redump DAT files. Import DATs yourself or press **Download DAT from Redump** (Redump's public DAT downloads; Redump staff have approved automatic downloads). Each game shows **Verified**, **Unknown** or **Bad dump**. For a CHD, Spindle extracts the data with chdman and hashes that. DATs are never bundled.
@@ -152,6 +162,8 @@ npm run screenshots # UI screenshots in demo mode under Xvfb (01–19)
 npm run screenshots:v5 # v0.5 screenshots 20–42 (browser shots use real WebGL2; 24–27 are real freemkv runs)
 npm run smoke:games-v6 # v0.6: real chdman CHD + verify, Redump ZIP DAT, .m3u, Steam shortcuts.vdf with backup, two-PC save sync
 npm run screenshots:v6 # v0.6 screenshots 43–51 (demo UI)
+npm run smoke:folder # v0.6.1: Compress folder with real chdman (sparse DVD-size ISO → createdvd, CD ISO, cue/bin, skipped image)
+npm run screenshots:v061 # v0.6.1 screenshots 52–54 (demo UI)
 npm run smoke:browser # Browser tab: live FSR/Anime4K on a local page, cross-origin and Clear Key EME pages detected
 npm run smoke:freemkv # real freemkv CLI (FREEMKV_BIN, not bundled) ripping an authored test DVD folder, rip only and rip+shrink
 npm run smoke:background # batch of two discs, disc question in the window and from the tray, watch folder once-only

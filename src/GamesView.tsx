@@ -6,11 +6,12 @@ import { EMULATORS, type EmulatorId } from "../shared/games";
 import { EmuLaunchDialog } from "./EmuLaunchDialog";
 import { DiscSetsPanel, GameActionsV6, LibraryGridV6, RedumpPanel, SavesPanel, SteamPanel } from "./GameExtras";
 import type { Settings } from "../shared/types";
+import { FolderPanel } from "./FolderPanel";
 
 const api = () => window.spindle;
 const idle: GameJobState = { stage: "idle", percent: 0, stageLabel: "", outputs: [], warnings: [] };
 
-type GamesTab = "library" | "rip" | "import" | "sets" | "saves" | "steam";
+type GamesTab = "library" | "rip" | "import" | "folder" | "sets" | "saves" | "steam";
 
 export function GamesView({
   initialTab,
@@ -114,6 +115,7 @@ export function GamesView({
         <button className={`tabbtn ${tab === "library" ? "on" : ""}`} onClick={() => setTab("library")}>Library</button>
         <button className={`tabbtn ${tab === "rip" ? "on" : ""}`} onClick={() => setTab("rip")} disabled={running}>Rip from a drive</button>
         <button className={`tabbtn ${tab === "import" ? "on" : ""}`} onClick={() => setTab("import")} disabled={running}>Import a dump</button>
+        <button className={`tabbtn ${tab === "folder" ? "on" : ""}`} onClick={() => setTab("folder")}>Compress folder</button>
         <button className={`tabbtn ${tab === "sets" ? "on" : ""}`} onClick={() => setTab("sets")}>Disc sets</button>
         <button className={`tabbtn ${tab === "saves" ? "on" : ""}`} onClick={() => setTab("saves")}>Saves</button>
         <button className={`tabbtn ${tab === "steam" ? "on" : ""}`} onClick={() => setTab("steam")}>Steam</button>
@@ -246,6 +248,7 @@ export function GamesView({
           <GameProgress job={job} />
         </div>
       )}
+      {tab === "folder" && settings && <FolderPanel settings={settings} onError={setNotice} />}
       {tab === "sets" && <DiscSetsPanel />}
       {tab === "saves" && settings && <SavesPanel settings={settings} onSettings={onSettings!} />}
       {tab === "steam" && <SteamPanel games={games} />}

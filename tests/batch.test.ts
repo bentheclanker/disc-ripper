@@ -112,3 +112,69 @@ describe("BatchRunner", () => {
     expect(runner.state.phase).toBe("waiting");
   });
 });
+
+
+describe("BatchRunner: drive not ready yet", () => {
+  const mk = (states: DriveInfo["state"][], extra: Record<string, unknown> = {}) => {
+    const watcher = new FakeWatcher();
+    let i = 0;
+    const rips: string[] = [];
+    let reads = 0;
+    const readResults: (DiscRead & { error?: string })[] = [];
+    const runner = new BatchRunner({
+      watcher: watcher as never,
+      listDrives: async () => [{ index: 0, state: states[Math.min(i++, states.length - 1)], driveName: "DVD", discName: "MOVIE_DISC", device: "D:" } as DriveInfo],
+      readDisc: async () => { reads++; return readResults.shift() ?? ({ disc: { titles: [title], messages: [], problems: [], volumeName: "MOVIE_DISC" }, pick: { index: 0, confidence: "high", summary: "", scores: [] } } as DiscRead); },
+      startRip: async (a) => { rips.push(a.name); return { ok: true }; },
+      eject: async () => true,
+      onState: () => undefined,
+      onLog: () => undefined,
+      notify: () => undefined,
+      sleep: async () => undefined,
+      readyPollMs: 1,
+      ...extra,
+    });
+    return { watcher, runner, rips, readResults, reads: () => reads };
+  };
+
+  it("waits for a disc that MakeMKV still reports as loading instead of ignoring it", async () => {
+    const { watcher, runner, rips } = mk(["empty", "loading", "loading", "inserted"]);
+    await runner.start({ pattern: "{disc}", shrink: false, unsure: "rip-best" });
+    expect(runner.state.phase).toBe("waiting");
+    watcher.emit("inserted", { letter: "D", loaded: true, label: "MOVIE_DISC" });
+    await tick(); await tick();
+    expect(rips).toEqual(["Movie Disc"]);
+  });
+
+  it("says clearly when the drive never becomes ready, and keeps the batch alive", async () => {
+    let t = 0;
+    const { watcher, runner, rips } = mk(["loading"], { driveReadyMs: () => 30, readyPollMs: 10, sleep: async () => { await new Promise((r) => setTimeout(r, 12)); t++; } });
+    await runner.start({ pattern: "{disc}", shrink: false, unsure: "rip-best" });
+    // start() found a loading drive and waited; it should end with a failed item and go back to waiting.
+    expect(runner.state.phase).toBe("waiting");
+    expect(runner.state.items[0].status).toBe("failed");
+    expect(runner.state.items[0].error).toMatch(/still wasn't ready/);
+    expect(rips).toEqual([]);
+    void watcher; void t;
+  });
+
+  it("retries a disc read that failed because the drive wasn't ready", async () => {
+    const { runner, rips, readResults, reads } = mk(["inserted"], { readRetries: 2 });
+    const bad = { disc: { titles: [], messages: [], problems: ["MakeMKV couldn't open the disc. Check it's inserted and readable."] }, pick: { index: null, confidence: "low", summary: "", scores: [] }, error: "MakeMKV couldn't open the disc. Check it's inserted and readable." } as DiscRead & { error?: string };
+    readResults.push(bad, bad);
+    await runner.start({ pattern: "{disc}", shrink: false, unsure: "rip-best" });
+    await tick();
+    expect(reads()).toBe(3);
+    expect(rips).toEqual(["Movie Disc"]);
+  });
+
+  it("does not retry a read that failed for another reason", async () => {
+    const { runner, rips, readResults, reads } = mk(["inserted"], { readRetries: 2 });
+    readResults.push({ disc: { titles: [], messages: [], problems: [] }, pick: { index: null, confidence: "low", summary: "", scores: [] }, error: "Reading the disc took longer than 30 minutes, so Spindle stopped it." } as DiscRead & { error?: string });
+    await runner.start({ pattern: "{disc}", shrink: false, unsure: "rip-best" });
+    await tick();
+    expect(reads()).toBe(1);
+    expect(rips).toEqual([]);
+    expect(runner.state.items[0].status).toBe("failed");
+  });
+});

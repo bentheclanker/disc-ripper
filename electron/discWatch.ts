@@ -64,8 +64,12 @@ export class DiscWatcher extends EventEmitter {
       try { return parseCdromStatus(fs.readFileSync(this.fakeFile, "utf8")); } catch { return []; }
     }
     if (process.platform !== "win32") return [];
-    const r = await runCollect("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_CDROMDrive | Select-Object Drive,MediaLoaded,VolumeName,Caption | ConvertTo-Json -Compress"], 15000);
-    return parseCdromStatus(r.stdout);
+    // The query asks the drive about its media, which can stall for a while when a disc is spinning up or being
+    // ripped. A slow or failed query must not look like "no drives": keep the last known state instead.
+    const r = await runCollect("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_CDROMDrive | Select-Object Drive,MediaLoaded,VolumeName,Caption | ConvertTo-Json -Compress"], 60000);
+    const rows = parseCdromStatus(r.stdout);
+    if (!rows.length && (r.code !== 0 || !r.stdout.trim()) && this.last.size) return this.current();
+    return rows;
   }
 
   private async poll() {

@@ -72,7 +72,7 @@ export function App() {
   const [aiRequest, setAiRequest] = useState<{ path: string; n: number } | null>(null);
   const playFile = (p: string) => { setSection("player"); setPlayRequest({ path: p, n: Date.now() }); };
   const upscaleFile = (p: string) => { setSection("player"); setAiRequest({ path: p, n: Date.now() }); };
-  const [gameTab, setGameTab] = useState<"library" | "rip" | "import" | "sets" | "saves" | "steam">("library");
+  const [gameTab, setGameTab] = useState<"library" | "rip" | "import" | "folder" | "sets" | "saves" | "steam">("library");
   const [picked, setPicked] = useState<PickedMovie | null>(null);
   const [secrets, setSecrets] = useState<SecretStatus | null>(null);
   const [showOptions, setShowOptions] = useState(false);
@@ -116,10 +116,11 @@ export function App() {
       setVersion(i.version);
       setDemo(i.demo);
       setPlatform(i.platform);
-      if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import" || ["sets", "saves", "steam"].includes(i.demoScenario || "")) {
+      if (i.demoScenario === "games" || i.demoScenario === "games-rip" || i.demoScenario === "games-import" || ["sets", "saves", "steam", "folder", "folder-done"].includes(i.demoScenario || "")) {
         setSection("games");
         if (i.demoScenario === "games-rip") setGameTab("rip");
         if (i.demoScenario === "games-import") setGameTab("import");
+        if (i.demoScenario === "folder" || i.demoScenario === "folder-done") setGameTab("folder");
         if (i.demoScenario === "sets" || i.demoScenario === "saves" || i.demoScenario === "steam") setGameTab(i.demoScenario);
       }
       if (i.demoScenario === "shrink" || i.demoScenario === "shrink-done") {
@@ -244,7 +245,7 @@ export function App() {
       },
       showAdvanced: setShowAdvanced,
       setSection,
-      setGameTab: (t: "library" | "rip" | "import" | "sets" | "saves" | "steam") => {
+      setGameTab: (t: "library" | "rip" | "import" | "folder" | "sets" | "saves" | "steam") => {
         setSection("games");
         setGameTab(t);
       },
@@ -848,6 +849,19 @@ function OptionsModal({ settings, tools, secrets, onClose, onPatch, onSecrets, o
         <HardwarePanel settings={settings} nvenc={tools.handbrake.nvencEncoders} onSettings={onSettings} />
         <h3 id="opt-background">Background</h3>
         <BackgroundSettings settings={settings} onPatch={onPatch} platform={platform} />
+        <h3 id="opt-timeouts">Disc reading timeouts</h3>
+        <p className="muted small">Protected DVDs can take several minutes to scan, and a drive needs time to spin up a new disc. Spindle waits this long before it gives up and says why. A rip itself is never stopped for being quiet.</p>
+        <div className="row">
+          <label className="inline">Scan a disc (minutes)
+            <input type="number" min={1} max={360} style={{ width: 80 }} value={Math.round((settings.discScanTimeoutSec ?? 1800) / 60)} onChange={(e) => onPatch({ discScanTimeoutSec: Math.max(1, Number(e.target.value) || 30) * 60 })} />
+          </label>
+          <label className="inline">List drives (minutes)
+            <input type="number" min={1} max={60} style={{ width: 80 }} value={Math.round((settings.driveListTimeoutSec ?? 300) / 60)} onChange={(e) => onPatch({ driveListTimeoutSec: Math.max(1, Number(e.target.value) || 5) * 60 })} />
+          </label>
+          <label className="inline">Wait for a disc to spin up (seconds)
+            <input type="number" min={10} max={1800} style={{ width: 80 }} value={settings.driveReadyWaitSec ?? 120} onChange={(e) => onPatch({ driveReadyWaitSec: Math.max(10, Number(e.target.value) || 120) })} />
+          </label>
+        </div>
         <h3>HandBrake</h3>
         <label className="check">
           <input type="checkbox" checked={settings.useBundledHandbrake} onChange={async (e) => { await onPatch({ useBundledHandbrake: e.target.checked }); await onTools(); }} />

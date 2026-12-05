@@ -147,6 +147,15 @@ export interface Settings {
   /** Which installed program reads the disc. Both are user-installed; neither is bundled. */
   ripEngine: RipEngine;
   freemkvPath?: string;
+  /** v0.6.1: disc reading timeouts in seconds (see shared/driveWait.ts for defaults and limits). */
+  /** Compress folder (v0.6.1): skip images whose estimated saving is below this percent. */
+  folderThresholdPct?: number;
+  folderTryEverything?: boolean;
+  folderRecursive?: boolean;
+  folderFullScan?: boolean;
+  driveListTimeoutSec?: number;
+  discScanTimeoutSec?: number;
+  driveReadyWaitSec?: number;
   /** Pick encoder, preset, parallel jobs and Real-ESRGAN tile size from the hardware. */
   hwAuto: boolean;
   encoderSpeed: "auto" | "slow" | "medium" | "fast";

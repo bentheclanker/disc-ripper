@@ -8,10 +8,11 @@ import type { DiscRead } from "../shared/api";
 import type { DriveInfo, JobState, MkvInfo, ToolStatus } from "../shared/types";
 import { initialState } from "./job";
 import type { GameEntry } from "../shared/games";
+import { DEFAULT_FOLDER_OPTIONS, summariseFolder, type FolderItem, type FolderState } from "../shared/folderChd";
 import type { MovieDetails } from "../shared/movieMeta";
 
 /** Demo mode: fake tools, a fake disc and a simulated job so the UI can be shown without a drive. */
-export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done" | "movie-details" | "games" | "games-rip" | "games-import" | "sets" | "saves" | "steam";
+export type DemoScenario = "ready" | "missing" | "decoys" | "ripping" | "encoding" | "done" | "nogpu" | "shrink" | "shrink-done" | "movie-details" | "games" | "games-rip" | "games-import" | "sets" | "saves" | "steam" | "folder" | "folder-done";
 
 const fx = (root: string, n: string) => fs.readFileSync(path.join(root, "tests", "fixtures", n), "utf8");
 
@@ -295,3 +296,23 @@ export const DEMO_GAMES: GameEntry[] = [
     posterPath: "demo://starlight",
   })),
 ];
+
+const PS2 = "H:\\5. Games\\Playstation 2";
+const GB = 1024 ** 3;
+const fi = (id: number, rel: string, platform: FolderItem["platform"], kind: FolderItem["kind"], gb: number, rest: Partial<FolderItem>): FolderItem => ({ id, path: `${PS2}\\${rel}`, rel, platform, kind, sizeBytes: Math.round(gb * GB), status: "queued", percent: 0, ...rest });
+
+/** Compress folder screenshots: a half-done queue, and a finished one. */
+export function demoFolder(scenario: "folder" | "folder-done"): FolderState {
+  const opts = { ...DEFAULT_FOLDER_OPTIONS, recursive: true };
+  const items: FolderItem[] = [
+    fi(0, "Cobalt Strike.iso", "ps2", "dvd", 4.12, { status: "done", percent: 100, zeroPercent: 31.4, sampled: true, estSavedPercent: 31.4, chdBytes: Math.round(2.71 * GB), savedBytes: Math.round(1.41 * GB), chdPath: `${PS2}\\Cobalt Strike.chd`, message: "The CHD holds the same data as Cobalt Strike.iso. 4.12 GB → 2.71 GB. The original was kept." }),
+    fi(1, "Orbit Jockeys.iso", "ps2", "dvd", 7.84, { status: "skipped", percent: 100, zeroPercent: 1.8, sampled: true, estSavedPercent: 1.8, message: "Estimated saving 1.8% is below your 5% threshold." }),
+    fi(2, "Steel Harbor 2.iso", "ps2", "dvd", 3.66, { status: "done", percent: 100, zeroPercent: 18.9, sampled: true, estSavedPercent: 18.9, chdBytes: Math.round(2.64 * GB), savedBytes: Math.round(1.02 * GB), chdPath: `${PS2}\\Steel Harbor 2.chd`, message: "The CHD holds the same data as Steel Harbor 2.iso. 3.66 GB → 2.64 GB. The original was kept." }),
+    fi(3, "Racing\\Night Circuit.iso", "ps2", "dvd", 4.37, { status: scenario === "folder" ? "compressing" : "failed", percent: scenario === "folder" ? 42.6 : 0, stageLabel: "Compressing (createdvd)", zeroPercent: 22.1, sampled: true, estSavedPercent: 22.1, message: scenario === "folder" ? undefined : "Not enough free space next to the image for the CHD (needs about 3.5 GB, 2.1 GB free)." }),
+    fi(4, "Racing\\Rally Cup.iso", "ps2", "dvd", 2.9, scenario === "folder" ? {} : { status: "done", percent: 100, zeroPercent: 12.2, sampled: true, estSavedPercent: 12.2, chdBytes: Math.round(2.3 * GB), savedBytes: Math.round(0.6 * GB), chdPath: `${PS2}\\Racing\\Rally Cup.chd`, message: "The CHD holds the same data as Rally Cup.iso. 2.90 GB → 2.30 GB. The original was kept." }),
+    fi(5, "Racing\\Dune Runner.iso", "ps2", "dvd", 4.5, scenario === "folder" ? {} : { status: "skipped", percent: 100, zeroPercent: 2.4, sampled: true, estSavedPercent: 2.4, message: "Estimated saving 2.4% is below your 5% threshold." }),
+  ];
+  const st: FolderState = { phase: scenario === "folder" ? "running" : "finished", folder: PS2, options: opts, items, current: scenario === "folder" ? 3 : -1, message: scenario === "folder" ? "4 of 6: Racing\\Night Circuit.iso" : "Finished.", startedAt: Date.now() - 22 * 60_000 };
+  if (scenario === "folder-done") st.summary = summariseFolder(items);
+  return st;
+}

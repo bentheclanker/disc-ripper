@@ -125,6 +125,17 @@ const api: SpindleApi = {
     ipcRenderer.on("watch:state", fn);
     return () => ipcRenderer.removeListener("watch:state", fn);
   },
+  folderPick: () => ipcRenderer.invoke("folder:pick"),
+  folderScan: (f, o) => ipcRenderer.invoke("folder:scan", f, o),
+  folderState: () => ipcRenderer.invoke("folder:get"),
+  folderRun: (o) => ipcRenderer.invoke("folder:run", o),
+  folderCancel: () => ipcRenderer.invoke("folder:cancel"),
+  folderReset: () => ipcRenderer.invoke("folder:reset"),
+  onFolderState: (cb) => {
+    const fn = (_e: unknown, s: Parameters<typeof cb>[0]) => cb(s);
+    ipcRenderer.on("folder:state", fn);
+    return () => ipcRenderer.removeListener("folder:state", fn);
+  },
   batchState: () => ipcRenderer.invoke("batch:get"),
   batchStart: (o) => ipcRenderer.invoke("batch:start", o),
   batchStop: () => ipcRenderer.invoke("batch:stop"),

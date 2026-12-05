@@ -3,6 +3,7 @@ import { batchName, batchPick, summariseBatch, uniqueBatchName, type BatchItem, 
 import type { DiscRead } from "../shared/api";
 import type { DriveInfo, JobState } from "../shared/types";
 import type { DiscWatcher, DriveMedia } from "./discWatch";
+import { isTransientDiscProblem, notReadyMessage, waitForDrive } from "../shared/driveWait";
 
 export interface BatchDeps {
   watcher: DiscWatcher;
@@ -15,6 +16,14 @@ export interface BatchDeps {
   notify: (title: string, body: string) => void;
   /** Poll interval when there is no disc watcher (e.g. Linux dev builds). */
   pollMs?: number;
+  /** How long to wait for a just-inserted disc to be reported as ready (ms). Default 120 s. */
+  driveReadyMs?: () => number;
+  /** Retries of a disc read that failed with a "drive not ready" kind of error, and the pause between them. */
+  readRetries?: number;
+  readRetryDelayMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  /** Wait between drive-list polls while a disc spins up (ms). */
+  readyPollMs?: number;
 }
 
 export class BatchRunner {
@@ -56,7 +65,30 @@ export class BatchRunner {
     const drives = await this.deps.listDrives();
     const d = drives.find((x) => x.state === "inserted");
     if (d) await this.process(d);
+    else if (drives.some((x) => x.state === "loading")) await this.waitThenProcess();
     else this.push({ phase: "waiting", message: this.state.items.length ? "Insert the next disc." : "Insert the first disc." });
+  }
+
+  /**
+   * A disc was seen going in (or the drive says it is loading), but MakeMKV doesn't report it as inserted yet:
+   * the drive is still spinning up. Keep asking instead of giving up silently, and say so if it never gets ready.
+   */
+  private async waitThenProcess(letter?: string, label?: string) {
+    const readyMs = this.deps.driveReadyMs?.() ?? 120_000;
+    this.push({ phase: "working", message: "A disc went in. Waiting for the drive to spin it up…" });
+    const r = await waitForDrive(() => this.deps.listDrives(), {
+      timeoutMs: readyMs,
+      intervalMs: this.deps.readyPollMs ?? 5000,
+      sleep: this.deps.sleep,
+      pick: (ds) => (letter ? ds.find((x) => x.state === "inserted" && x.device.replace(/[^A-Za-z]/g, "").toUpperCase().startsWith(letter.toUpperCase())) : undefined) ?? ds.find((x) => x.state === "inserted"),
+      onWait: (_st, sec) => { if (sec > 0 && sec % 15 < 6) this.push({ message: `Waiting for the drive to spin up the disc… ${sec}s` }); },
+    });
+    if (r.drive) return this.process(r.drive, label);
+    const n = this.state.items.length + 1;
+    const msg = notReadyMessage(r, Math.round(readyMs / 1000));
+    this.state.items.push({ n, name: `Disc ${n}`, discLabel: label, status: "failed", error: msg, startedAt: Date.now(), endedAt: Date.now() });
+    this.deps.onLog(`Batch disc ${n}: failed — ${msg}`);
+    this.push({ phase: "waiting", message: `Disc ${n} failed: the drive never became ready. Insert the disc again, or press Finish batch.` });
   }
 
   private async poll() {
@@ -76,6 +108,7 @@ export class BatchRunner {
     const d = drives.find((x) => x.device.replace(/[^A-Za-z]/g, "").toUpperCase().startsWith(letter.toUpperCase()) && x.state === "inserted")
       ?? drives.find((x) => x.state === "inserted");
     if (d) await this.process(d, label);
+    else await this.waitThenProcess(letter, label);
   }
 
   private async process(d: DriveInfo, label?: string) {
@@ -85,7 +118,15 @@ export class BatchRunner {
     this.currentDrive = d.index;
     this.state.items.push(item);
     this.push({ phase: "working", message: `Reading disc ${n}…` });
-    const r = await this.deps.readDisc(d.index);
+    let r = await this.deps.readDisc(d.index);
+    // A drive that is still spinning up often answers "couldn't open the disc" at first. Try again a few times.
+    const retries = this.deps.readRetries ?? 2;
+    for (let i = 1; i <= retries && (r.error || !r.disc.titles.length) && isTransientDiscProblem(r.error || r.disc.problems.join(" ")); i++) {
+      this.push({ message: `Disc ${n}: the drive wasn't ready, trying again (${i}/${retries})…` });
+      this.deps.onLog(`Batch disc ${n}: read failed (${r.error || "no titles"}); retry ${i}/${retries}`);
+      await (this.deps.sleep ?? ((ms: number) => new Promise<void>((res) => setTimeout(res, ms))))(this.deps.readRetryDelayMs ?? 15_000);
+      r = await this.deps.readDisc(d.index);
+    }
     item.discLabel = r.disc.volumeName || r.disc.name || item.discLabel;
     item.name = uniqueBatchName(batchName(this.state.options.pattern, n, item.discLabel), this.state.items.slice(0, -1).map((i) => i.name));
     if (r.error || !r.disc.titles.length) return this.itemEnded("failed", r.error || "No titles found.");

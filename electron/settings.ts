@@ -78,6 +78,7 @@ export function migrateSettings(raw: Record<string, unknown>, defaults: Settings
   merged.watchStableSec = Math.max(5, Math.min(3600, Math.round(Number(merged.watchStableSec) || 30)));
   if (!Array.isArray(merged.watchFolders)) merged.watchFolders = [];
   merged.watchFolders = merged.watchFolders.filter((w) => w && typeof w.path === "string" && typeof w.id === "string").map((w) => ({ ...w, deleteOriginal: w.deleteOriginal === true }));
+  if (merged.folderThresholdPct !== undefined) merged.folderThresholdPct = Math.max(0, Math.min(100, Number(merged.folderThresholdPct) || 0));
   if (merged.batchUnsure !== "skip") merged.batchUnsure = "rip-best";
   if (typeof merged.batchPattern !== "string" || !merged.batchPattern.trim()) merged.batchPattern = "{disc}";
   return merged;
@@ -88,7 +89,7 @@ export const SETTINGS_KEYS: (keyof Settings)[] = [
   "shrinkAfterRip", "keepLossless", "sizePreset", "encoder", "quality",
   "targetSizeGb", "audioMode", "shrinkOutputDir", "deleteOriginal",
   "useBundledHandbrake", "movieDetails", "plexFolders", "gamesDir", "compressToChd", "emulatorPaths", "emuUpscale",
-  "ripEngine", "freemkvPath", "hwAuto", "encoderSpeed", "parallelJobs", "esrganTile",
+  "ripEngine", "freemkvPath", "driveListTimeoutSec", "discScanTimeoutSec", "driveReadyWaitSec", "folderThresholdPct", "folderTryEverything", "folderRecursive", "folderFullScan", "hwAuto", "encoderSpeed", "parallelJobs", "esrganTile",
   "watchEnabled", "watchFolders", "watchStableSec", "closeToTray", "startWithWindows", "discPrompt", "notifications",
   "batchPattern", "batchUnsure",
   "chdmanPath", "chdDeleteOriginal", "raEnabled", "raHardcore", "raUser", "saveSyncDir", "saveSyncKeep", "deviceName", "saveRoots", "steamPath",
